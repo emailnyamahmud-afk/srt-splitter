@@ -108,7 +108,7 @@ ls -lh /Volumes/HDD/Dubbing/input/ggml-*.bin 2>/dev/null
 
 | # | Model | Lokasi aktual | Format | Engine | Fungsi | TUI pakai | Status |
 |---|---|---|---|---|---|---|---|
-| 1 | **ggml-medium.bin** (1.5 GB) | `~/Dubbing/whisper-models/` | ggml | whisper.cpp | ASR multilingual ~85% | whisper-tui #8, mix-audiobook #21 | ✅ Ready / whisper-tui BUG gak scan folder ini |
+| 1 | **ggml-medium.bin** (1.5 GB) | `~/Dubbing/whisper-models/` | ggml | whisper.cpp | ASR multilingual ~85% | whisper-tui #8 (v2.2 FIXED search path), mix-audiobook #21 | ✅ Ready |
 | 2 | faster-whisper-medium | `~/.cache/huggingface/hub/models--Systran--faster-whisper-medium/` | HF | faster-whisper Python | ASR multilingual ~85% (4x cepat) | — | Opportunity engine alternatif |
 | 3 | sherpa-onnx-whisper-tiny | `~/.cache/huggingface/hub/models--csukuangfj--sherpa-onnx-whisper-tiny/` | ONNX | sherpa-onnx | ASR cepat rendah akurasi | — | Tidak dipakai |
 | 4 | wav2vec2-large-xlsr-53-chinese-zh-cn | `~/.cache/huggingface/hub/models--jonatasgrosman--wav2vec2-large-xlsr-53-chinese-zh-cn/` | HF | transformers | ASR Mandarin khusus | — | Mandarin only |
@@ -127,6 +127,37 @@ ls -lh /Volumes/HDD/Dubbing/input/ggml-*.bin 2>/dev/null
 - search_dirs sebelumnya: `/Volumes/HDD/Dubbing/input`, `~/Dubbing`, `~/.cache/whisper` (typo, harus `whisper-cpp` hyphen) — TIDAK include `~/Dubbing/whisper-models/` (lokasi model aktual user)
 - return first alphabetical match, NO size preference (BUG: kalau ada ggml-base + ggml-large, base menang padahal harus prefer large)
 - Fix v2.2: tambah `~/Dubbing/whisper-models/` + `~/.cache/whisper-cpp/` ke search_dirs (6 lokasi total) + size_rank preference (large>medium>small>base>tiny, mirror mix-audiobook line 135-141)
+
+### Engine Whisper: faster-whisper (Python) vs whisper.cpp (C++)
+
+**Inti**: kedua engine pakai **weight model OpenAI Whisper yang sama** (medium, large-v3). Bedanya cuma backend inferensi + format file. Akurasi SAMA, bedanya di speed + gampang di-Mac-M1 + format integration Python.
+
+| Aspek | faster-whisper (Python) | whisper.cpp (C++) |
+|---|---|---|
+| Backend | CTranslate2 (C++ lib + Python binding) | ggml (pure C/C++) |
+| Format model | HuggingFace folder (`pytorch_model.bin`, `config.json`, `tokenizer.json`, ...) | 1 file `ggml-*.bin` (biner khusus) |
+| Model di Mac user | `~/.cache/huggingface/hub/models--Systran--faster-whisper-medium/` ✅ | `~/Dubbing/whisper-models/ggml-medium.bin` ✅ |
+| Install | `pip install faster-whisper` | `brew install whisper-cpp` |
+| Mac M1 Metal GPU | ❌ Belum support penuh (CPU INT8 otomatis) | ✅ Native Metal (`--metal` flag) → GPU |
+| Speed M1 | ~1.65x realtime (CPU INT8) | **~5.3x realtime** (Metal GPU, confirmed user) |
+| Python integration | Native `from faster_whisper import WhisperModel` | Subprocess `whisper-cli` atau binding `whispercpp` |
+| Batch processing | Bagus, native Python, async-friendly | Lebih ribet (lewat CLI/subprocess) |
+| Auto-download model | Ya (sebut nama → tarik dari HF Hub) | Tidak (harus `curl` manual) |
+| Quantization | INT8 otomatis di CPU | Pilih manual: Q5, Q8, F16 |
+| Portability | Heavy deps (CTranslate2, onnx) | 1 binary, ringan |
+
+**Decision matrix (Mac M1, punya keduanya)**:
+
+| Use case | Engine | Alasan |
+|---|---|---|
+| whisper-tui #8 (film dubbing cepat) | **whisper.cpp** | Metal GPU 5.3x realtime, single binary |
+| mix-audiobook #21 (audiobook panjang) | **whisper.cpp** (current) atau faster-whisper (opportunity) | Current pakai whisper.cpp via subprocess, jalan. Native Python → patch faster-whisper (model HF ready) |
+| Multi-speaker diarization (opportunity) | **pyannote + faster-whisper** | pyannote native Python (model #7-8-9 ready), lebih gampang combine dengan faster-whisper (Python) |
+| Offline murni | **whisper.cpp** | 1 binary + 1 file model, gak butuh HF cache |
+
+**Gak perlu konversi HF → ggml** — user sudah punya model untuk kedua engine (medium ada di kedua format).
+
+**Pelajaran**: jangan bilang "faster-whisper lebih akurat" atau "whisper.cpp lebih akurat" — akurasi sama, weight model asalnya sama. Yang beda cuma speed + gampang integrasi + format file.
 
 ### Tabel INPUT + OUTPUT per TUI (alur data lengkap)
 

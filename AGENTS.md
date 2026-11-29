@@ -471,7 +471,7 @@ ls -lh /Volumes/HDD/Dubbing/input/ggml-*.bin 2>/dev/null
 
 | # | Model | Lokasi aktual | Format | Engine | Fungsi | TUI yg pakai | Status |
 |---|---|---|---|---|---|---|---|
-| 1 | **ggml-medium.bin** (1.5 GB) | `~/Dubbing/whisper-models/` | ggml | whisper.cpp (C++) | ASR multilingual ~85% | whisper-tui #8, mix-audiobook #21 | ✅ Ready (mix-audiobook scan line 126) / ❌ whisper-tui GAK scan (bug, fix pending) |
+| 1 | **ggml-medium.bin** (1.5 GB) | `~/Dubbing/whisper-models/` | ggml | whisper.cpp (C++) | ASR multilingual ~85% | whisper-tui #8 (v2.2 FIXED search path), mix-audiobook #21 | ✅ Ready |
 | 2 | faster-whisper-medium | `~/.cache/huggingface/hub/models--Systran--faster-whisper-medium/` | HF (CTranslate2) | faster-whisper Python | ASR multilingual ~85% (4x cepat whisper.cpp) | — (TUI gak pakai, opportunity) | Opportunity: patch TUI support engine ini |
 | 3 | sherpa-onnx-whisper-tiny | `~/.cache/huggingface/hub/models--csukuangfj--sherpa-onnx-whisper-tiny/` | ONNX | sherpa-onnx | ASR cepat, akurasi rendah | — | Tidak dipakai TUI |
 | 4 | wav2vec2-large-xlsr-53-chinese-zh-cn | `~/.cache/huggingface/hub/models--jonatasgrosman--wav2vec2-large-xlsr-53-chinese-zh-cn/` | HF | transformers | ASR Mandarin khusus | — | Tidak dipakai TUI (Mandarin only) |
@@ -484,7 +484,40 @@ ls -lh /Volumes/HDD/Dubbing/input/ggml-*.bin 2>/dev/null
 | 11 | supertonic3 (Supertone Supertonic 3) | `~/.cache/supertonic3/onnx/` + `~/.cache/supertonic3/voice_styles/` | ONNX | supertonic Python | TTS Indonesia (10 voice M1-M5/F1-F5 deterministic) | supertonic-tts-tui #20, mix-audiobook #21 | ✅ Ready (model 400MB cached 23 Nov 2026) |
 | 12 | torch/hub | `~/.cache/torch/hub/` | (ada isinya, belum di-list detail) | PyTorch | torch models | talkinghead? | Cek detail kalau perlu |
 
-**Folder `~/.cache/whisper-cpp/` = KOSONG** (29 Nov 2026) — model ggml whisper.cpp TIDAK di sini, ada di `~/Dubbing/whisper-models/` (TUI mix-audiobook scan line 126, TUI whisper-tui search_dirs BUG tidak include folder ini).
+**Folder `~/.cache/whisper-cpp/` = KOSONG** (29 Nov 2026) — model ggml whisper.cpp TIDAK di sini, ada di `~/Dubbing/whisper-models/`. Sebelum v2.2, TUI whisper-tui search_dirs TIDAK include folder itu (bug), sekarang FIXED v2.2 (29 Nov 2026): `~/Dubbing/whisper-models/` ada di search_dirs posisi prioritas #1.
+
+### Engine Whisper: faster-whisper (Python) vs whisper.cpp (C++) — Decision Matrix
+
+**Inti**: kedua engine pakai **weight model OpenAI Whisper yang sama** (medium, large-v3, dll). Bedanya cuma backend inferensi + format file model. Akurasi SAMA (weight sama), bedanya di **speed + gampang di-Mac-M1 + format integration Python**.
+
+| Aspek | faster-whisper (Python) | whisper.cpp (C++) |
+|---|---|---|
+| **Backend** | CTranslate2 (C++ lib + Python binding) | ggml (pure C/C++) |
+| **Format model** | HuggingFace folder (`pytorch_model.bin`, `config.json`, `tokenizer.json`, ...) | 1 file `ggml-*.bin` (biner khusus, perlu konversi/manual download) |
+| **Model di Mac user** | `~/.cache/huggingface/hub/models--Systran--faster-whisper-medium/` ✅ | `~/Dubbing/whisper-models/ggml-medium.bin` ✅ |
+| **Install** | `pip install faster-whisper` | `brew install whisper-cpp` atau compile dari source |
+| **Mac M1 Metal GPU** | ❌ Belum support penuh (CPU INT8 otomatis) | ✅ Native Metal (`--metal` flag) → GPU acceleration |
+| **Speed M1** | Cepat (CPU + INT8 quantization, ~1.65x realtime) | **Paling cepat** (Metal GPU, ~3-5x realtime, ~5.3x confirmed user) |
+| **Python integration** | Native, `from faster_whisper import WhisperModel` | Subprocess `whisper-cli` atau binding `whispercpp` (pip) |
+| **Batch processing** | Bagus, native Python, async-friendly | Lebih ribet (lewat CLI/subprocess) |
+| **Auto-download model** | Ya (sebut nama → tarik dari HF Hub) | Tidak (harus `curl` manual) |
+| **Quantization** | INT8 otomatis di CPU | Pilih manual: Q5, Q8, F16 |
+| **RAM usage** | Hemat (INT8) | Hemat (ggml quantized) |
+| **Portability** | Heavy deps (CTranslate2, onnx) | 1 binary, ringan, portable |
+
+**Decision matrix (Mac M1 user, punya keduanya)**:
+
+| Use case | Engine rekomendasi | Alasan |
+|---|---|---|
+| **whisper-tui #8** (film dubbing, butuh cepat) | **whisper.cpp** | Metal GPU 5.3x realtime, single binary, model medium 1.5GB ready di `~/Dubbing/whisper-models/` |
+| **mix-audiobook #21** (audiobook panjang, butuh native Python) | **whisper.cpp** (current) atau faster-whisper (opportunity) | Current pakai whisper.cpp via subprocess, jalan. Kalau mau native Python + async → patch faster-whisper (model HF ready, no download) |
+| **ASR Mandarin film** | **whisper.cpp** (current, ggml-medium) | Metal GPU optimal. Alternatif: wav2vec2-large-xlsr-53-chinese-zh-cn (model #4 di tabel, HF format, Mandarin only) |
+| **Multi-speaker diarization (opportunity)** | **pyannote + faster-whisper** | pyannote native Python (model #7-8-9 ready), lebih gampang combine dengan faster-whisper (Python) daripada whisper.cpp (subprocess) |
+| **Offline murni** (no internet sama sekali) | **whisper.cpp** | 1 binary + 1 file model, gak butuh HF cache infrastructure |
+
+**Gak perlu konversi HF → ggml** — user sudah punya model untuk kedua engine (medium ada di kedua format). Cuma pilih engine sesuai use case.
+
+**Pelajaran**: jangan bilang "faster-whisper lebih akurat" atau "whisper.cpp lebih akurat" — akurasi sama, weight model asalnya sama. Yang beda cuma speed + gampang integrasi + format file. Sesi berikutnya AI gak halu soal ini.
 
 **Bug TUI whisper-tui.py search_dirs** (FIXED v2.2 29 Nov 2026): sebelumnya scan `/Volumes/HDD/Dubbing/input`, `~/Dubbing`, `~/.cache/whisper` (typo, harus `whisper-cpp` hyphen) — TIDAK scan `~/Dubbing/whisper-models/` (lokasi model aktual user). Fix v2.2: tambah `~/Dubbing/whisper-models/` + `~/.cache/whisper-cpp/` ke search_dirs (6 lokasi) + size_rank preference (large>medium>small>base>tiny, mirror mix-audiobook).
 

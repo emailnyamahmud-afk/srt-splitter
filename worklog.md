@@ -7846,3 +7846,42 @@ User jalankan `ls -lh ~/.cache/` + `find ~/.cache -maxdepth 4 -type f \( -name "
 - scripts/README.md: tambah tabel inventaris model + command scan WAJIB + bug note whisper-tui search path
 - worklog.md: entry ini
 - Fix whisper-tui.py search path: pending (next iteration, user konfirmasi dulu apakah patch whisper-tui sekarang atau diskusi opsi faster-whisper engine switch)
+
+---
+
+## 29 Nov 2026 (sore) — Engine Whisper comparison: faster-whisper (Python) vs whisper.cpp (C++)
+
+### Konteks
+User tanya "apa beda faster-whisper python? dengan whisper cpp?" setelah diskusi inventaris model (pagi tadi). User punya DUA model whisper medium di Mac:
+- `~/.cache/huggingface/hub/models--Systran--faster-whisper-medium/` (HF format, faster-whisper engine)
+- `~/Dubbing/whisper-models/ggml-medium.bin` (ggml format, whisper.cpp engine)
+
+### Komparasi engine (dipindah ke AGENTS.md + scripts/README.md)
+
+| Aspek | faster-whisper (Python) | whisper.cpp (C++) |
+|---|---|---|
+| Backend | CTranslate2 | ggml pure C/C++ |
+| Format model | HF folder (`pytorch_model.bin` + config + tokenizer) | 1 file `ggml-*.bin` |
+| Mac M1 Metal GPU | ❌ Belum support penuh (CPU INT8) | ✅ Native Metal → 5.3x realtime confirmed |
+| Speed M1 | ~1.65x realtime (CPU INT8) | ~5.3x realtime (Metal GPU) |
+| Python integration | Native `from faster_whisper import WhisperModel` | Subprocess `whisper-cli` |
+| Auto-download model | Ya (sebut nama → HF Hub) | Tidak (curl manual) |
+| Portability | Heavy deps (CTranslate2, onnx) | 1 binary ringan |
+
+### Decision matrix (Mac M1 user, punya keduanya)
+- **whisper-tui #8** (film dubbing): whisper.cpp — Metal GPU 5.3x, single binary
+- **mix-audiobook #21** (audiobook panjang): whisper.cpp (current via subprocess, jalan) atau faster-whisper (opportunity native Python, model HF ready)
+- **Multi-speaker diarization** (opportunity): pyannote + faster-whisper — pyannote native Python, lebih gampang combine dengan faster-whisper (Python) daripada whisper.cpp (subprocess)
+- **Offline murni**: whisper.cpp — 1 binary + 1 file model
+
+### Pelajaran AI
+1. **Gak perlu konversi HF → ggml** — user sudah punya model untuk kedua engine (medium di kedua format). Cuma pilih engine sesuai use case.
+2. **Jangan halu "engine A lebih akurat dari engine B"** — akurasi sama, weight model OpenAI Whisper asalnya sama. Yang beda cuma speed + gampang integrasi + format file. Sesi berikutnya AI gak halu soal ini (sudah didokumentasikan di AGENTS.md + scripts/README.md).
+3. **Speed M1 = Metal GPU menang**: whisper.cpp 5.3x realtime vs faster-whisper 1.65x realtime. Selama CTranslate2 belum support Metal penuh di Mac, whisper.cpp = pilihan utama untuk performa. Trade-off: integrasi Python lebih ribet (subprocess vs native).
+4. **Opportunity belum dimanfaatkan**: pyannote-segmentation + diarization + wespeaker (3 model ready, diarization stack lengkap) + faster-whisper (engine alternatif Python native). Kalau mau bikin whisper-tui v2.3 multi-speaker diarization → pakai faster-whisper + pyannote (Python stack), bukan whisper.cpp + subprocess.
+
+### Action
+- AGENTS.md: tambah section "Engine Whisper: faster-whisper (Python) vs whisper.cpp (C++) — Decision Matrix" setelah tabel inventaris model (di Struktur Folder). Fix status model #1 (whisper-tui v2.2 FIXED search path, bukan "BUG gak scan" lagi).
+- scripts/README.md: tambah section comparison engine + decision matrix setelah bug note whisper-tui. Fix status model #1 (whisper-tui FIXED v2.2).
+- worklog.md: entry ini.
+- TIDAK ada code change (diskusi engine dokumentasi saja, user belum minta patch engine switch).
