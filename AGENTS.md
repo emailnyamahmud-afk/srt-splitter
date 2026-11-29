@@ -37,7 +37,7 @@ Pipeline dubbing bahasa eksternal → Indonesia / Jawa / Sunda.
 | 5 | SRT editor (web) | ⏳ Pending |
 | 6 | edge-tts-tui v7.5 (SRT + Narasi mode, ID only, paralel-safe) | ✅ Production default |
 | 7 | mix-tui v3.11.7 (force 1080p + audio 48000Hz stereo + 1:1 square mode + fix ffmpeg-full keg-only path detection + stderr capture) | ✅ (1:1 VLC confirmed 14 Nov 2026; v3.11.7 fix ffmpeg 9.x Mac 21 Nov 2026) |
-| 8 | whisper-tui v2.1 (Metal GPU) | ✅ |
+| 8 | whisper-tui v2.2 (Metal GPU, fix search model path 29 Nov 2026) | ✅ |
 | 9 | srt-editor-tui v1.0.0 | ✅ |
 | 10 | shorts-tui v1.1 (Shorts + Part) | ✅ |
 | 11 | shorts-csv-tui v1.0 | ✅ |
@@ -454,6 +454,44 @@ gemini-tts #15 Narasi ┤
 - `REVIEW_DIR` = output review-mix-tui + tempat search input (user bisa pindah file ke sini)
 - Fallback: kalau HDD tidak colok → TUI pakai cwd (current working directory)
 
+### Inventaris Model Mac User (VERIFIED 29 Nov 2026) — JANGAN nyuruh download sebelum cek tabel ini
+
+**Pelajaran tolol 29 Nov 2026**: AI sesi sebelumnya nyuruh user download model (whisper, supertonic, dll) padahal user SUDAH PUNYA di `~/.cache/`. User scold "AI TOLOL NYURUH USER DOWNLOAD PADAHAL MODEL SUDAH ADA". Prosedur WAJIB sebelum rekomendasi download model apapun: scan dulu tabel ini, kalau model belum ada di tabel = minta user jalankan command scan (lihat bawah), update tabel, BARU rekomendasi download.
+
+**Lokasi scan WAJIB** (jalankan di Mac user, paste output ke AI sebelum diskusi model):
+```bash
+ls -lh ~/.cache/                          # subfolder top-level
+find ~/.cache -maxdepth 4 -type f \( -name "*.bin" -o -name "*.onnx" -o -name "*.pt" -o -name "*.safetensors" \) -exec ls -lh {} \;
+ls -lh ~/Dubbing/whisper-models/ 2>/dev/null
+ls -lh /Volumes/HDD/Dubbing/whisper-models/ 2>/dev/null
+ls -lh /Volumes/HDD/Dubbing/input/ggml-*.bin 2>/dev/null
+```
+
+**Tabel model ready di Mac user (29 Nov 2026)**:
+
+| # | Model | Lokasi aktual | Format | Engine | Fungsi | TUI yg pakai | Status |
+|---|---|---|---|---|---|---|---|
+| 1 | **ggml-medium.bin** (1.5 GB) | `~/Dubbing/whisper-models/` | ggml | whisper.cpp (C++) | ASR multilingual ~85% | whisper-tui #8, mix-audiobook #21 | ✅ Ready (mix-audiobook scan line 126) / ❌ whisper-tui GAK scan (bug, fix pending) |
+| 2 | faster-whisper-medium | `~/.cache/huggingface/hub/models--Systran--faster-whisper-medium/` | HF (CTranslate2) | faster-whisper Python | ASR multilingual ~85% (4x cepat whisper.cpp) | — (TUI gak pakai, opportunity) | Opportunity: patch TUI support engine ini |
+| 3 | sherpa-onnx-whisper-tiny | `~/.cache/huggingface/hub/models--csukuangfj--sherpa-onnx-whisper-tiny/` | ONNX | sherpa-onnx | ASR cepat, akurasi rendah | — | Tidak dipakai TUI |
+| 4 | wav2vec2-large-xlsr-53-chinese-zh-cn | `~/.cache/huggingface/hub/models--jonatasgrosman--wav2vec2-large-xlsr-53-chinese-zh-cn/` | HF | transformers | ASR Mandarin khusus | — | Tidak dipakai TUI (Mandarin only) |
+| 5 | OmniVoice (k2-fsa) | `~/.cache/huggingface/hub/models--k2-fsa--OmniVoice/` | HF | OmniVoice Python | TTS multilingual (cloning) | omnivoice-tts-tui (DEPRECATED) | ❌ DEPRECATED — drift broken, pakai supertonic #20 |
+| 6 | HTDemucs | `~/.cache/huggingface/hub/models--adefossez--HTDemucs/` | HF | demucs Python | Vocal separation | demucs-tui #2 | ✅ Ready |
+| 7 | pyannote-segmentation-3.0 | `~/.cache/huggingface/hub/models--pyannote--segmentation-3.0/` | HF | pyannote Python | Speaker diarization | — | Opportunity: fitur baru diarization untuk whisper-tui multi-speaker |
+| 8 | pyannote-speaker-diarization-3.1 | `~/.cache/huggingface/hub/models--pyannote--speaker-diarization-3.1/` | HF | pyannote Python | Speaker diarization full | — | Opportunity: fitur baru |
+| 9 | wespeaker-voxceleb-resnet34-LM | `~/.cache/huggingface/hub/models--pyannote--wespeaker-voxceleb-resnet34-LM/` | HF | wespeaker Python | Speaker embedding | — | Opportunity: fitur baru |
+| 10 | piper-voices (rhasspy) | `~/.cache/huggingface/hub/models--rhasspy--piper-voices/` | ONNX | piper-tts Python | TTS lokal offline | piper-tts-tui #18 | ✅ Ready |
+| 11 | supertonic3 (Supertone Supertonic 3) | `~/.cache/supertonic3/onnx/` + `~/.cache/supertonic3/voice_styles/` | ONNX | supertonic Python | TTS Indonesia (10 voice M1-M5/F1-F5 deterministic) | supertonic-tts-tui #20, mix-audiobook #21 | ✅ Ready (model 400MB cached 23 Nov 2026) |
+| 12 | torch/hub | `~/.cache/torch/hub/` | (ada isinya, belum di-list detail) | PyTorch | torch models | talkinghead? | Cek detail kalau perlu |
+
+**Folder `~/.cache/whisper-cpp/` = KOSONG** (29 Nov 2026) — model ggml whisper.cpp TIDAK di sini, ada di `~/Dubbing/whisper-models/` (TUI mix-audiobook scan line 126, TUI whisper-tui search_dirs BUG tidak include folder ini).
+
+**Bug TUI whisper-tui.py search_dirs** (FIXED v2.2 29 Nov 2026): sebelumnya scan `/Volumes/HDD/Dubbing/input`, `~/Dubbing`, `~/.cache/whisper` (typo, harus `whisper-cpp` hyphen) — TIDAK scan `~/Dubbing/whisper-models/` (lokasi model aktual user). Fix v2.2: tambah `~/Dubbing/whisper-models/` + `~/.cache/whisper-cpp/` ke search_dirs (6 lokasi) + size_rank preference (large>medium>small>base>tiny, mirror mix-audiobook).
+
+**Bug TUI whisper-tui.py find_model preference** (FIXED v2.2 29 Nov 2026): sebelumnya return first alphabetical match, NO size preference — kalau ada ggml-base + ggml-large di folder sama, base menang (SALAH). Fix v2.2: copy size_rank dari mix-audiobook line 135-141.
+
+**Folder subfolder `~/.cache/` lengkap (29 Nov 2026)**: `audioseal`, `gdown`, `huggingface`, `prisma`, `supertonic3`, `torch`, `uv`, `whisper-cpp` (kosong), `yt-dlp`.
+
 ## Aturan
 
 1. jv.wiktionary.json = SOURCE OF TRUTH (kamus)
@@ -486,6 +524,12 @@ gemini-tts #15 Narasi ┤
     - Output: `HDD/konten/{name}-talking-green.mp4` (green screen preserved, preprocess=full)
     - User edit manual: chroma key → composite background → final-konten.mp4 (siap YouTube)
     - JANGAN auto-declare "Production" — tunggu user test di Mac + VLC feedback OK
+17. **DILARANG nyuruh user download model AI sebelum scan inventaris** (pelajaran tolol 29 Nov 2026):
+    - Sebelum rekomendasi download model apapun (whisper, piper, supertonic, omnivoice, sadtalker, dll) → WAJIB cek tabel "Inventaris Model Mac User" di section Struktur Folder atas
+    - Kalau model belum ada di tabel → minta user jalankan command scan (lihat section itu) + paste output → update tabel → BARU rekomendasi download
+    - User SUDAH PUNYA 12 model AI di Mac (29 Nov 2026): ggml-medium (whisper.cpp), faster-whisper-medium (HF), sherpa-onnx-whisper-tiny, wav2vec2-chinese, OmniVoice, HTDemucs, pyannote-segmentation, pyannote-diarization, wespeaker, piper-voices, supertonic3, torch/hub
+    - Nyuruh download model yg sudah ada = TOLOL, buang waktu + bandwidth user
+    - Khusus whisper-tui #8 + mix-audiobook #21: model `ggml-medium.bin` (1.5 GB) ADA di `~/Dubbing/whisper-models/`, JANGAN nyuruh download lagi
 
 ## Pipeline Final (confirmed end-to-end)
 

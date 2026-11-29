@@ -29,7 +29,7 @@ Kamus: kamus-tui → jv.wiktionary.json → Supabase
 | 5 | SRT editor (web) | ⏳ Pending |
 | 6 | edge-tts-tui v7.5 | ✅ (SRT + Narasi, ID only, paralel-safe) — production default |
 | 7 | mix-tui v3.11 | ✅ (force 1080p + audio 48000Hz + 1:1 square VLC confirmed 14 Nov 2026) |
-| 8 | whisper-tui v2.1 | ✅ (Metal GPU) |
+| 8 | whisper-tui v2.2 | ✅ (Metal GPU, fix search model path 29 Nov 2026) |
 | 9 | srt-editor-tui v1.0.0 | ✅ |
 | 10 | shorts-tui v1.1 | ✅ |
 | 11 | shorts-csv-tui v1.0 | ✅ |
@@ -133,6 +133,13 @@ Helper: `ensure_hdd()`, `ensure_kamus()`, `load_env()`
 - Auto-set status='ready' tanpa user explicit mark
 - Over-engineer (fix-merge-audio = contoh gagal)
 - Hapus / ganti edge-tts-tui v7.5 dengan gemini-tts-tui (kedua TUI harus hidup berdampingan)
+- **Nyuruh user download model AI sebelum scan inventaris** (pelajaran tolol 29 Nov 2026)
+  - WAJIB cek tabel "Inventaris Model Mac User" di AGENTS.md section Struktur Folder sebelum rekomendasi download model apapun (whisper, piper, supertonic, omnivoice, sadtalker, dll)
+  - Kalau model belum ada di tabel → minta user jalankan command scan (`find ~/.cache -maxdepth 4 -type f \( -name "*.bin" -o -name "*.onnx" -o -name "*.pt" -o -name "*.safetensors" \) -exec ls -lh {} \;`) + paste output → update tabel → BARU rekomendasi download
+  - User SUDAH PUNYA 12 model AI di Mac (29 Nov 2026): ggml-medium (whisper.cpp di ~/Dubbing/whisper-models/), faster-whisper-medium (HF), sherpa-onnx-whisper-tiny, wav2vec2-chinese, OmniVoice (DEPRECATED), HTDemucs, pyannote-segmentation, pyannote-diarization, wespeaker, piper-voices, supertonic3, torch/hub
+  - Khusus whisper-tui #8 + mix-audiobook #21: model `ggml-medium.bin` (1.5 GB) ADA di `~/Dubbing/whisper-models/`, JANGAN nyuruh download lagi
+- **Asumsi lokasi model tanpa verifikasi** — folder aktual `~/.cache/whisper-cpp/` (hyphen, KOSONG 29 Nov 2026), bukan `~/.cache/whisper` (plain, typo bug di TUI). Folder `~/.cache/supertonic3/` (ada angka 3), bukan `~/.cache/supertonic`. Selalu cek nama folder aktual sebelum hardcode path di TUI search_dirs
+
 - Bikin TUI baru tanpa cek file yang sudah ada di repo (jangan pakai nomor TUI yang sudah dipakai)
 - Bikin TUI baru tanpa update docs utama (AGENTS/PROJECT_RULES/scripts/README/README root/worklog)
 - Asumsi struktur folder tanpa baca config.py LENGKAP (17 path constants, semua dipakai TUI berbeda)

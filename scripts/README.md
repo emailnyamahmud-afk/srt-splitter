@@ -13,7 +13,7 @@ Python TUI untuk workflow dubbing bahasa eksternal → Indonesia / Jawa / Sunda.
 | 5 | SRT editor (web) | ⏳ Pending |
 | 6 | edge-tts-tui.py v7.5 (SRT + Narration mode, ID only, paralel-safe) | ✅ Production default |
 | 7 | mix-tui.py v3.11.7 (force 1080p + audio 48000Hz stereo + 1:1 square mode + ffmpeg-full keg-only path detection) | ✅ Production (1:1 VLC confirmed 14 Nov 2026) |
-| 8 | whisper-tui.py v2.1 (whisper.cpp, Metal GPU) | ✅ Production |
+| 8 | whisper-tui.py v2.2 (whisper.cpp, Metal GPU, fix search model path 29 Nov 2026) | ✅ Production |
 | 9 | srt-editor-tui.py v1.0.0 (fix typo SRT translate) | ✅ Production |
 | 10 | shorts-tui.py v1.1 (Shorts via AI JSON atau Part via SRT) | ✅ Production |
 | 11 | shorts-csv-tui.py v1.0 (metadata CSV + manifest YouTube) | ✅ Production |
@@ -55,7 +55,7 @@ Python TUI untuk workflow dubbing bahasa eksternal → Indonesia / Jawa / Sunda.
 | kamus-tui.py v16 | 3 | TUI editor jv.wiktionary.json | SSD |
 | edge-tts-tui.py v7.5 | 6 | TTS SRT + Narasi (Indonesia, paralel-safe) | HDD/tts/ |
 | mix-tui.py v3.11.7 | 7 | Final mix (force 1080p, audio 48000Hz stereo, +1:1 square mode VLC confirmed, ffmpeg-full path detect) | HDD/mix/ |
-| whisper-tui.py v2.1 | 8 | Generate SRT dari audio (Metal GPU) | HDD/input/ |
+| whisper-tui.py v2.2 | 8 | Generate SRT dari audio (Metal GPU, fix search model path 29 Nov 2026) | HDD/input/ |
 | srt-editor-tui.py v1.0.0 | 9 | Fix typo SRT hasil translate | HDD/input/ |
 | shorts-tui.py v1.1 | 10 | Pecah MP4 jadi shorts/parts | HDD/shorts/ atau HDD/parts/ |
 | shorts-csv-tui.py v1.0 | 11 | Metadata CSV + manifest YouTube | HDD/shorts/ |
@@ -90,6 +90,43 @@ config.py menyediakan (baca LENGKAP sebelum kerja):
   `MERGED_DIR`, `REVIEW_DIR`, `KONTEN_DIR`, `MANIM_SHORTS_DIR`,
   `AUDIOBOOK_DIR`, `AUDIOBOOK_INPUT_DIR` — 11 subfolder HDD
 - `KAMUS_JSON`, `ENV_FILE`, `SCRIPTS_DIR` — config paths
+
+### Inventaris Model Mac User (VERIFIED 29 Nov 2026) — JANGAN nyuruh download sebelum cek tabel ini
+
+**Pelajaran tolol 29 Nov 2026**: AI sesi sebelumnya nyuruh user download model padahal user SUDAH PUNYA 12 model AI di Mac. Sebelum rekomendasi download apapun, cek tabel ini. Kalau model belum ada di tabel, minta user jalankan command scan + paste output, update tabel, BARU rekomendasi download.
+
+**Command scan WAJIB sebelum diskusi model**:
+```bash
+ls -lh ~/.cache/                                              # subfolder top-level
+find ~/.cache -maxdepth 4 -type f \( -name "*.bin" -o -name "*.onnx" -o -name "*.pt" -o -name "*.safetensors" \) -exec ls -lh {} \;
+ls -lh ~/Dubbing/whisper-models/ 2>/dev/null                  # model whisper.cpp user
+ls -lh /Volumes/HDD/Dubbing/whisper-models/ 2>/dev/null
+ls -lh /Volumes/HDD/Dubbing/input/ggml-*.bin 2>/dev/null
+```
+
+**Tabel model ready di Mac user (29 Nov 2026)**:
+
+| # | Model | Lokasi aktual | Format | Engine | Fungsi | TUI pakai | Status |
+|---|---|---|---|---|---|---|---|
+| 1 | **ggml-medium.bin** (1.5 GB) | `~/Dubbing/whisper-models/` | ggml | whisper.cpp | ASR multilingual ~85% | whisper-tui #8, mix-audiobook #21 | ✅ Ready / whisper-tui BUG gak scan folder ini |
+| 2 | faster-whisper-medium | `~/.cache/huggingface/hub/models--Systran--faster-whisper-medium/` | HF | faster-whisper Python | ASR multilingual ~85% (4x cepat) | — | Opportunity engine alternatif |
+| 3 | sherpa-onnx-whisper-tiny | `~/.cache/huggingface/hub/models--csukuangfj--sherpa-onnx-whisper-tiny/` | ONNX | sherpa-onnx | ASR cepat rendah akurasi | — | Tidak dipakai |
+| 4 | wav2vec2-large-xlsr-53-chinese-zh-cn | `~/.cache/huggingface/hub/models--jonatasgrosman--wav2vec2-large-xlsr-53-chinese-zh-cn/` | HF | transformers | ASR Mandarin khusus | — | Mandarin only |
+| 5 | OmniVoice (k2-fsa) | `~/.cache/huggingface/hub/models--k2-fsa--OmniVoice/` | HF | OmniVoice | TTS cloning multilingual | omnivoice-tts-tui | ❌ DEPRECATED drift broken |
+| 6 | HTDemucs | `~/.cache/huggingface/hub/models--adefossez--HTDemucs/` | HF | demucs | Vocal separation | demucs-tui #2 | ✅ Ready |
+| 7 | pyannote-segmentation-3.0 | `~/.cache/huggingface/hub/models--pyannote--segmentation-3.0/` | HF | pyannote | Speaker diarization | — | Opportunity fitur baru |
+| 8 | pyannote-speaker-diarization-3.1 | `~/.cache/huggingface/hub/models--pyannote--speaker-diarization-3.1/` | HF | pyannote | Speaker diarization full | — | Opportunity fitur baru |
+| 9 | wespeaker-voxceleb-resnet34-LM | `~/.cache/huggingface/hub/models--pyannote--wespeaker-voxceleb-resnet34-LM/` | HF | wespeaker | Speaker embedding | — | Opportunity fitur baru |
+| 10 | piper-voices (rhasspy) | `~/.cache/huggingface/hub/models--rhasspy--piper-voices/` | ONNX | piper-tts | TTS lokal offline | piper-tts-tui #18 | ✅ Ready |
+| 11 | supertonic3 (Supertone Supertonic 3) | `~/.cache/supertonic3/onnx/` + `~/.cache/supertonic3/voice_styles/` | ONNX | supertonic | TTS Indonesia 10 voice deterministic | supertonic-tts-tui #20, mix-audiobook #21 | ✅ Ready |
+| 12 | torch/hub | `~/.cache/torch/hub/` | (ada isinya) | PyTorch | torch models | talkinghead? | Cek detail kalau perlu |
+
+**Folder `~/.cache/whisper-cpp/` = KOSONG** (29 Nov 2026). Model ggml whisper.cpp ada di `~/Dubbing/whisper-models/` (bukan `~/.cache/whisper/` atau `~/.cache/whisper-cpp/`).
+
+**Bug TUI whisper-tui.py `find_model()`** (FIXED v2.2 29 Nov 2026):
+- search_dirs sebelumnya: `/Volumes/HDD/Dubbing/input`, `~/Dubbing`, `~/.cache/whisper` (typo, harus `whisper-cpp` hyphen) — TIDAK include `~/Dubbing/whisper-models/` (lokasi model aktual user)
+- return first alphabetical match, NO size preference (BUG: kalau ada ggml-base + ggml-large, base menang padahal harus prefer large)
+- Fix v2.2: tambah `~/Dubbing/whisper-models/` + `~/.cache/whisper-cpp/` ke search_dirs (6 lokasi total) + size_rank preference (large>medium>small>base>tiny, mirror mix-audiobook line 135-141)
 
 ### Tabel INPUT + OUTPUT per TUI (alur data lengkap)
 

@@ -7793,3 +7793,56 @@ ERROR: [youtube] 7B30gXFMGxU: The page needs to be reloaded.
 
 
 
+
+---
+
+## 29 Nov 2026 — Inventaris Model Mac User + Anti-amnesia: JANGAN nyuruh download sebelum scan
+
+### Konteks
+User minta diskusi whisper (ganti model lebih besar dari medium untuk akurasi >70%, pake model di `~/.cache`). AI sesi sebelumnya nyuruh user download `ggml-medium.bin` ke `/Volumes/HDD/Dubbing/input` + nyuruh download `large-v3.bin` 3GB — padahal user SUDAH PUNYA 12 model AI di Mac. User scold berat: "BUKAN GAGAL TAPI ggml-medium ada di folder Dubbing/whisper-models. ITULAH KENAPA SAYA MINTA AGAR AI AJARI SAYA CARA SCAN MODEL, AGAR JELAS MODEL-MODEL APA SAJA YG USER PUNYA DI MAC. AI UPDATE DOKUMENTASI, AGAR SESI SELANUTNYA AI GAK TOLOL, MISALNYA NYURUH USER DOWNLOAD MODEL PADAHAL MODEL SUDAH ADA."
+
+### Inventaris model ready di Mac user (29 Nov 2026)
+
+User jalankan `ls -lh ~/.cache/` + `find ~/.cache -maxdepth 4 -type f \( -name "*.bin" -o -name "*.onnx" -o -name "*.pt" -o -name "*.safetensors" \) -exec ls -lh {} \;` di Mac. Hasil:
+
+**Subfolder `~/.cache/` (9 folder)**: `audioseal`, `gdown`, `huggingface`, `prisma`, `supertonic3`, `torch`, `uv`, `whisper-cpp` (KOSONG), `yt-dlp`
+
+**Model di `~/.cache/huggingface/hub/` (9 model)**:
+1. `models--Systran--faster-whisper-medium` (HF/CTranslate2, ASR multilingual ~85%)
+2. `models--adefossez--HTDemucs` (HF, vocal separation, dipakai demucs-tui #2)
+3. `models--csukuangfj--sherpa-onnx-whisper-tiny` (ONNX, ASR cepat rendah)
+4. `models--jonatasgrosman--wav2vec2-large-xlsr-53-chinese-zh-cn` (HF, ASR Mandarin)
+5. `models--k2-fsa--OmniVoice` (HF, TTS cloning DEPRECATED)
+6. `models--pyannote--segmentation-3.0` (HF, diarization)
+7. `models--pyannote--speaker-diarization-3.1` (HF, diarization full)
+8. `models--pyannote--wespeaker-voxceleb-resnet34-LM` (HF, speaker embedding)
+9. `models--rhasspy--piper-voices` (ONNX, TTS lokal, dipakai piper-tts-tui #18)
+
+**Model di lokasi lain**:
+10. `~/.cache/supertonic3/onnx/` + `~/.cache/supertonic3/voice_styles/` (ONNX, TTS Indonesia 10 voice deterministic, dipakai supertonic-tts-tui #20 + mix-audiobook #21)
+11. `~/Dubbing/whisper-models/ggml-medium.bin` (1.5 GB, ggml whisper.cpp, dipakai mix-audiobook #21 ✅ / whisper-tui #8 BUG gak scan folder ini)
+12. `~/.cache/torch/hub/` (ada isinya, belum di-list detail)
+
+**Folder KOSONG**: `~/.cache/whisper-cpp/` (29 Nov 2026) — model ggml whisper.cpp TIDAK di sini, ada di `~/Dubbing/whisper-models/`.
+
+### Bug TUI ditemukan (fix pending)
+- **whisper-tui.py `find_model()` line 79-92**:
+  * search_dirs = `['/Volumes/HDD/Dubbing/input', '~/Dubbing', '~/.cache/whisper']` — TIDAK include `~/Dubbing/whisper-models/` (lokasi model aktual user)
+  * `~/.cache/whisper` plain = typo, folder aktual `~/.cache/whisper-cpp` (hyphen, KOSONG)
+  * Return first alphabetical match, NO size preference — bug: kalau ada `ggml-base + ggml-large` di folder sama, `base < large` alphabetical jadi base menang (SALAH, harus prefer large)
+  * Fix plan: tambah `~/Dubbing/whisper-models/` + `~/.cache/whisper-cpp/` ke search_dirs + copy size_rank dari mix-audiobook line 135-141
+- **mix-audiobook-tui.py `find_whisper_model()` line 120-141**: SUDAH benar scan `~/Dubbing/whisper-models/` (line 126) + size_rank preference (large>medium>small>base>tiny) ✅. Tapi search path `~/.cache/whisper.cpp` (titik) salah format — folder aktual `~/.cache/whisper-cpp` (hyphen).
+
+### Pelajaran AI
+1. **SCAN dulu sebelum rekomendasi download**: User SUDAH PUNYA 12 model AI di Mac, AI nyuruh download model yg sama = TOLOL, buang waktu + bandwidth user. Prosedur WAJIB: cek tabel "Inventaris Model Mac User" di AGENTS.md / scripts/README.md → kalau model belum di tabel, minta user jalankan command scan (`find ~/.cache -maxdepth 4 -type f \( -name "*.bin" -o -name "*.onnx" -o -name "*.pt" -o -name "*.safetensors" \) -exec ls -lh {} \;`) + paste output → update tabel → BARU rekomendasi download kalau benar-benar gak ada.
+2. **Folder name verifikasi, jangan asumsi**: AI asumsi folder whisper = `~/.cache/whisper` (plain), TAPI folder aktual = `~/.cache/whisper-cpp` (hyphen, KOSONG). AI asumsi supertonic = `~/.cache/supertonic`, TAPI folder aktual = `~/.cache/supertonic3` (ada angka 3). Selalu cek nama folder aktual sebelum hardcode path di TUI search_dirs.
+3. **Model format ≠ engine**: User punya faster-whisper-medium (HF/CTranslate2 format) + ggml-medium.bin (ggml format). Engine berbeda — whisper.cpp (C++) gak bisa baca HF format, faster-whisper (Python) gak bisa baca ggml format. Kalau TUI pakai engine A tapi model format B → gak kompatibel walau model ready. Pertimbangkan: patch TUI support engine alternatif (faster-whisper Python, model ready 4x cepat whisper.cpp), bukan download ggml lagi.
+4. **Opportunity belum dimanfaatkan**: User punya pyannote-segmentation + pyannote-diarization + wespeaker (diarization stack lengkap) tapi TIDAK ada TUI pakai. Opportunity: patch whisper-tui #8 → multi-speaker diarization untuk film dialog 2+ speaker. User punya wav2vec2-chinese tapi whisper-tui pakai whisper.cpp (gak pakai wav2vec2). Opportunity: ASR Mandarin khusus kalau akurasi whisper kurang.
+5. **Tolol berulang = prosedur belum ditaati**: Sesi sebelumnya pelajaran "baca docs dulu sebelum web search" (27 Nov). Sesi ini pelajaran "scan model dulu sebelum rekomendasi download" (29 Nov). Keduanya akar sama: AI lompat ke aksi tanpa cek state aktual user. Solusi: tambah aturan eksplisit di AGENTS.md "Aturan #17" + PROJECT_RULES.md "Dilarang" + tabel inventaris model di 2 docs.
+
+### Action
+- AGENTS.md: tambah section "Inventaris Model Mac User" di Struktur Folder + Aturan #17 (DILARANG nyuruh download sebelum scan)
+- PROJECT_RULES.md: tambah aturan di "Dilarang" (scan model dulu + jangan asumsi lokasi folder)
+- scripts/README.md: tambah tabel inventaris model + command scan WAJIB + bug note whisper-tui search path
+- worklog.md: entry ini
+- Fix whisper-tui.py search path: pending (next iteration, user konfirmasi dulu apakah patch whisper-tui sekarang atau diskusi opsi faster-whisper engine switch)

@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
 """
-whisper-tui.py v2.1 — TUI generate SRT dari audio via whisper.cpp (Metal GPU native)
+whisper-tui.py v2.2 — TUI generate SRT dari audio via whisper.cpp (Metal GPU native)
+
+v2.2 NEW (29 Nov 2026): Fix find_model() search path + size preference
+  - Bug fix: search_dirs sebelumnya (`/Volumes/HDD/Dubbing/input`, `~/Dubbing`, `~/.cache/whisper`)
+    TIDAK include `~/Dubbing/whisper-models/` (lokasi model aktual user verified 29 Nov 2026)
+  - Bug fix: `~/.cache/whisper` plain = typo, folder aktual `~/.cache/whisper-cpp` (hyphen, KOSONG)
+  - Bug fix: return first alphabetical match — kalau ada ggml-base + ggml-large, base menang padahal
+    harus prefer large. Sekarang pakai size_rank: large > medium > small > base > tiny
+  - Search dirs baru (6 lokasi): ~/Dubbing/whisper-models/, /Volumes/HDD/Dubbing/whisper-models/,
+    /Volumes/HDD/Dubbing/input/, ~/Dubbing/, ~/.cache/whisper-cpp/, ~/.cache/whisper/
+  - Pelajaran anti-amnesia: AI sesi sebelumnya nyuruh download model padahal user SUDAH PUNYA
+    ggml-medium.bin di ~/Dubbing/whisper-models/. TUI gak scan folder itu = bug. Lihat inventaris model
+    lengkap di AGENTS.md / scripts/README.md sebelum rekomendasi download model apapun.
 
 v2.1 NEW: Dual SRT output — source language + English translate
   - Whisper -tr flag: translate dari source ke English
@@ -29,8 +41,19 @@ Prerequisites:
   brew install ffmpeg           # audio decode
 
 Model: ggml-medium.bin (1.5 GB, default — akurasi bagus untuk Mandarin)
-  Download: curl -L -o /Volumes/HDD/Dubbing/input/ggml-medium.bin \
-    "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.bin"
+  Lokasi prioritas (auto-detect find_model v2.2):
+    1. ~/Dubbing/whisper-models/         (LOKASI AKTUAL USER, verified 29 Nov 2026)
+    2. /Volumes/HDD/Dubbing/whisper-models/
+    3. /Volumes/HDD/Dubbing/input/        (legacy fallback)
+    4. ~/Dubbing/
+    5. ~/.cache/whisper-cpp/              (whisper.cpp default cache, hyphen)
+    6. ~/.cache/whisper/                  (legacy fallback)
+  Download kalau belum ada (CEK DULU lewat find_model, jangan asumsi):
+    curl -L -o ~/Dubbing/whisper-models/ggml-medium.bin \\
+      "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.bin"
+  Untuk akurasi lebih tinggi (Mandarin sulit): ggml-large-v3.bin (3 GB)
+    curl -L -o ~/Dubbing/whisper-models/ggml-large-v3.bin \\
+      "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin"
 
 Install: pip3 install questionary (hanya untuk TUI, bukan whisper)
 Usage: python3 whisper-tui.py
@@ -49,7 +72,7 @@ except ImportError:
     print('\n❌ pip3 install questionary')
     sys.exit(1)
 
-VERSION = 'v2.1'
+VERSION = 'v2.2'
 
 
 def clear_screen():
@@ -77,19 +100,53 @@ def find_whisper_cli():
 
 
 def find_model():
-    """Cari ggml model file (.bin) di lokasi umum."""
+    """Cari ggml model file (.bin) di lokasi umum (prefer large > medium > small > base > tiny).
+
+    Search dirs (urutan prioritas):
+      1. ~/Dubbing/whisper-models/    — lokasi model aktual user (ggml-medium.bin ada sini, verified 29 Nov 2026)
+      2. /Volumes/HDD/Dubbing/whisper-models/  — HDD model folder
+      3. /Volumes/HDD/Dubbing/input/  — fallback legacy (yt-dlp output folder)
+      4. ~/Dubbing/                   — SSD scripts folder
+      5. ~/.cache/whisper-cpp/        — whisper.cpp default cache (hyphen, BUKAN ~/.cache/whisper plain)
+      6. ~/.cache/whisper/            — legacy fallback (kalau user pakai versi lama)
+
+    Bug fix 29 Nov 2026:
+      - Sebelumnya search_dirs hanya 3 (`/Volumes/HDD/Dubbing/input`, `~/Dubbing`, `~/.cache/whisper`)
+        TIDAK include `~/Dubbing/whisper-models/` (lokasi model aktual user)
+      - `~/.cache/whisper` plain = typo, folder aktual `~/.cache/whisper-cpp` (hyphen)
+      - Return first alphabetical match (BUG: kalau ada ggml-base + ggml-large, base menang padahal harus prefer large)
+      - Fix: tambah `~/Dubbing/whisper-models/` + `~/.cache/whisper-cpp/` + size_rank preference (copy dari mix-audiobook line 135-141)
+    """
     search_dirs = [
+        os.path.expanduser('~/Dubbing/whisper-models'),
+        '/Volumes/HDD/Dubbing/whisper-models',
         '/Volumes/HDD/Dubbing/input',
         os.path.expanduser('~/Dubbing'),
-        os.path.expanduser('~/.cache/whisper'),
+        os.path.expanduser('~/.cache/whisper-cpp'),  # hyphen, folder aktual whisper.cpp
+        os.path.expanduser('~/.cache/whisper'),       # legacy fallback
     ]
+    candidates = []
     for d in search_dirs:
         if not os.path.isdir(d):
             continue
-        for f in sorted(os.listdir(d)):
+        for f in os.listdir(d):
             if f.startswith('ggml-') and f.endswith('.bin'):
-                return os.path.join(d, f)
-    return None
+                candidates.append(os.path.join(d, f))
+    candidates = list(dict.fromkeys(candidates))  # dedup preserve order
+
+    if not candidates:
+        return None
+
+    # Prefer largest model: large > medium > small > base > tiny (mirror mix-audiobook size_rank)
+    def size_rank(p):
+        n = os.path.basename(p).lower()
+        for i, s in enumerate(['large', 'medium', 'small', 'base', 'tiny']):
+            if s in n:
+                return i
+        return 99
+
+    candidates.sort(key=size_rank)
+    return candidates[0]
 
 
 def find_files_in_dir(search_dir, extensions):
