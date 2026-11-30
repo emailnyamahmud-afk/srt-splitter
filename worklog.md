@@ -8093,3 +8093,92 @@ if next_entry:
 3. **Threshold permisif = akumulasi overflow**: cue need 1.05-1.15 dipakai natural (gak regenerate). Audio overflow ke cue next. Cue next juga overflow → numpuk. Setelah ribuan cue, buffer penuh + audio ketumpuk. Regenerate SETIAP kali need > 1.0 (edge-tts pattern) =每个 cue muat di slot sendiri.
 4. **Mirror pattern yg terbukti jalan**: edge-tts v7.6 sudah user VLC confirmed mode 1.5 jalan. Adopt exact (jangan modifikasi) = pasti jalan. Supertonic v0.2 coba "optimize" dengan threshold + TRUNCATE = justru bikin bug.
 5. **VERSION inconsistency**: header docstring bilang v0.2 tapi VERSION constant v0.1. Bug lama, fix sekalian ke v0.3.
+
+---
+
+## 30 Nov 2026 (malam) — supertonic-tts-tui v0.4: fix cue terpotong di akhir (user test v0.3 complaint)
+
+### Konteks
+User test v0.3 (tes-jinfeng.srt, 92 cue, M1 voice, cap=1.5x): 92/92 ok engine, fail=0, 5m11s. Hasil: "sudah lebih baik dari sebelumnya, tapi masih tetap banyak yg dipotong. kebanyakan potong di akhir. Parah.."
+
+### Diagnosa v0.3 masih terpotong
+- Constants IDENTICAL dengan edge-tts v7.6 (TRIM_HEAD/TAIL -30, CROSSFADE 150, NORMALIZE -2, PADDING 30)
+- mix_into_buffer IDENTICAL dengan edge-tts v7.6 (fade_out dari fade_out_end ke end audio, fade_in head, mix additive)
+- smart_fit_cue IDENTICAL dengan edge-tts v7.6 (need<=1.0 → natural, else regenerate speed=min(need, cap))
+- Tapi Supertonic flow-matching generate natural audio LEBIH PANJANG dari edge-tts Azure:
+  * Trailing artifacts (noise/breath di atas -30dB threshold, gak di-trim)
+  * Speed param mungkin gak linear reduce durasi (speed=1.5 → audio 1.2x cepat, bukan 1.5x)
+- v0.3 hapus TRUNCATE total → audio overflow besar di-fade dari next_start ke end audio
+  → fade window besar (bisa 500ms+ untuk cue padat) = user dengar fade panjang di akhir cue = "terpotong di akhir"
+- Edge-tts v7.6 jalan dengan logic sama krn Azure natural audio lebih pendek (rate linear, gak banyak artifacts) → overflow kecil → fade window kecil → gak kelihatan terpotong
+
+### Fix v0.4 (4 targeted, Supertonic-specific tuning + TRUNCATE re-introduce)
+
+**Fix 1: print_banner hardcode "v0.1" → {VERSION}** (cosmetic bug):
+```python
+# SEBELUM: print('║  Supertonic TTS TUI v0.1 — ...')  # hardcode, gak update
+# SESUDAH: print(f'║  Supertonic TTS TUI {VERSION} — ...')  # dynamic, auto-update
+```
+Plus "edge-tts v7.5" → "v7.6". User lihat banner v0.1 padahal run v0.3 code — misleading.
+
+**Fix 2: TRIM_TAIL_DB -30 → -20** (Supertonic-specific):
+```python
+TRIM_TAIL_DB = -20  # v0.4: -30 → -20 (Supertonic flow-matching trailing artifacts lebih agresif trim)
+```
+Edge-tts tetap -30 krn Azure gak banyak trailing artifacts. Supertonic flow-matching generate tail noise/breath di atas -30dB → perlu trim lebih agresif (-20dB) supaya natural_dur lebih pendek → need lebih kecil → less overflow.
+
+**Fix 3: Cap default 1.5x → 2.0x** (2 lokasi: main_srt + main_srt_pro):
+```python
+# SEBELUM: default='1.5x (clean, recommended)'
+# SESUDAH: default='2.0x (recommended Supertonic — fit cue padat, kurangi terpotong)'
+```
+Supertonic support speed 0.7-2.0. Cap 2.0 = speedup maksimal 2x natural. Untuk need ≤ 2.0, audio muat di cue slot. Edge-tts cap 1.5 cukup krn Azure efficient. Supertonic flow-matching butuh cap 2.0 untuk cue padat.
+
+**Fix 4: Re-introduce TRUNCATE ke next_start + crossfade_samples** (2 lokasi: _run_generate + main_srt loop):
+```python
+# v0.3: hapus TRUNCATE total → fade dari next_start ke end audio (fade window besar = "terpotong di akhir")
+# v0.4: balik TRUNCATE ke 150ms window, TAPI dengan smart_fit regenerate dulu (v0.3 pattern)
+fade_out_end = next_start_samples
+max_end = next_start_samples + crossfade_samples
+if this_audio_end > max_end:
+    cut_idx = max_end - position
+    if 0 < cut_idx < len(final_audio):
+        final_audio = final_audio[:cut_idx]  # TRUNCATE sisa overflow ke 150ms window
+```
+Bedanya v0.4 vs v0.2 (yg gagal): v0.4 regenerate dulu via smart_fit (speed=min(need, cap=2.0)) → audio lebih pendek → TRUNCATE hanya sisa overflow kecil (need > cap edge-case). v0.2 gak regenerate (threshold fits_in_crossfade) → natural overflow besar → TRUNCATE brutal cut text.
+
+### Alur v0.4 (kombinasi v0.2 TRUNCATE + v0.3 smart_fit)
+```
+1. smart_fit_cue: Pass 1 natural (speed=1.0) → trim silence (-20dB tail) → need = naturalDur / cueDur
+2. Kalau need <= 1.0 → return natural (muat di cue slot)
+3. Kalau need > 1.0 → regenerate speed = min(need, cap=2.0) → trim → peak normalize
+4. Loop mix inline: this_audio_end = position + len(final_audio)
+5. Kalau this_audio_end > next_start:
+   - fade_out_end = next_start (fade dari next_start ke next_start+150ms)
+   - TRUNCATE final_audio ke next_start + 150ms (cut sisa overflow setelah speedup)
+6. mix_into_buffer: fade_out 150ms + fade_in 150ms = crossfade dengan cue next
+```
+
+### Hasil expected
+- Untuk need ≤ 2.0 (mayoritas cue): regenerate speed=min(need, 2.0), audio muat di cue slot + 150ms crossfade. Gak TRUNCATE (audio < max_end).
+- Untuk need > 2.0 (cue sangat padat, edge-case): TRUNCATE ke 150ms crossfade window. Text terpotong hanya jika text lebih panjang dari cue slot (unavoidable).
+- fade window MAX 150ms (crossfade) = user gak dengar fade panjang lagi.
+
+### Update (1 code + 3 docs)
+- supertonic-tts-tui.py: v0.3 → v0.4 (+22 lines net, 1610 → 1632)
+  * Header docstring: tambah v0.4 changelog block (diagnosa + 4 fix + alur)
+  * VERSION v0.3 → v0.4
+  * print_banner: hardcode v0.1 → {VERSION} + v7.5 → v7.6
+  * TRIM_TAIL_DB -30 → -20
+  * Cap default 1.5x → 2.0x (2 lokasi: main_srt + main_srt_pro)
+  * Re-introduce TRUNCATE ke next_start+crossfade_samples (2 lokasi, replace_all=true)
+- AGENTS.md: tabel TUI #20 v0.3→v0.4, Smart Fit block v0.3→v0.4, Status section v0.3→v0.4 + user test v0.3 complaint + v0.4 fix note
+- scripts/README.md: tabel TUI #20 v0.3→v0.4
+- worklog.md: entry ini
+
+### Pelajaran AI
+1. **Constants IDENTICAL ≠ hasil identical**: edge-tts v7.6 dan supertonic v0.3 pakai constants sama (TRIM -30, CROSSFADE 150, NORMALIZE -2) + logic mix_into_buffer sama. Tapi hasil beda krn characteristics audio beda (Azure neural vs Supertonic flow-matching). Supertonic natural audio lebih panjang (trailing artifacts + speed param mungkin gak linear). Gak bisa blind-copy constants antar engine.
+2. **Hapus TRUNCATE total = over-correct**: v0.2 TRUNCATE brutal cut text (bad). v0.3 hapus TRUNCATE total → fade window besar = "terpotong di akhir" (juga bad). v0.4 balik TRUNCATE tapi dengan smart_fit regenerate dulu = balance. Pelajaran: jangan swing extrem antara TRUNCATE brutal vs no TRUNCATE. TRUNCATE ke crossfade window SETELAH smart_fit speedup = optimal.
+3. **Banner hardcode = amnesia bug**: print_banner hardcode "v0.1" padahal VERSION v0.3. User lihat banner v0.1, bingung. Fix: pakai {VERSION} f-string supaya auto-update. Bug lama (sejak v0.1), gak ketemu sampai user test v0.3.
+4. **Cap default engine-specific**: edge-tts cap 1.5 cukup (Azure efficient). Supertonic cap 2.0 (flow-matching butuh lebih agresif). Jangan asumsi cap 1.5 universal — tune per engine berdasarkan natural audio characteristics.
+5. **User test = ground truth**: AI bisa diagnose dengan baca code + compare, tapi cuma user test yg konfirmasi hasil aktual. v0.3 "lebih baik dari sebelumnya" = TRUNCATE removal works. "Tapi masih terpotong" = ada masalah lain. Iterasi v0.4 = fix targeted berdasarkan feedback spesifik ("kebanyakan potong di akhir").

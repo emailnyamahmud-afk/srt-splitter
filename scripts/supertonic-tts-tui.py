@@ -1,5 +1,36 @@
 #!/usr/bin/env python3
-"""supertonic-tts-tui.py v0.3 — TTS LOKAL via Supertone Supertonic 3 (TUI #20)
+"""supertonic-tts-tui.py v0.4 — TTS LOKAL via Supertone Supertonic 3 (TUI #20)
+
+v0.4 update (30 Nov 2026) — Fix cue terpotong di akhir (user test v0.3 still complaint):
+  USER TEST v0.3 (tes-jinfeng.srt, 92 cue, M1 voice, cap=1.5x): "sudah lebih baik dari
+  sebelumnya, tapi masih tetap banyak yg dipotong. kebanyakan potong di akhir. Parah.."
+
+  ROOT CAUSE v0.3 (diagnosa):
+  - Constants IDENTICAL dengan edge-tts v7.6 (TRIM -30, CROSSFADE 150, NORMALIZE -2)
+  - Tapi Supertonic flow-matching generate natural audio LEBIH PANJANG dari edge-tts Azure:
+    * Trailing artifacts (noise/breath di atas -30dB threshold, gak di-trim)
+    * Speed param mungkin gak linear reduce durasi (speed=1.5 → audio 1.2x cepat, bukan 1.5x)
+  - v0.3 hapus TRUNCATE total → audio overflow besar di-fade dari next_start ke end audio
+    → fade window besar = user dengar fade panjang di akhir cue = "terpotong di akhir"
+  - Edge-tts v7.6 jalan dengan logic sama krn Azure natural audio lebih pendek (rate linear,
+    gak banyak artifacts) → overflow kecil → fade window kecil → gak kelihatan terpotong
+
+  FIX v0.4 (4 targeted, Supertonic-specific tuning + TRUNCATE re-introduce):
+  1. print_banner hardcode "v0.1" → {VERSION} (cosmetic bug — user lihat banner v0.1
+     padahal run v0.3 code). Plus "edge-tts v7.5" → "v7.6".
+  2. TRIM_TAIL_DB -30 → -20 (Supertonic-specific, trim trailing artifacts flow-matching
+     lebih agresif). Edge-tts tetap -30 krn Azure gak banyak artifacts.
+  3. Cap default 1.5x → 2.0x (Supertonic support 2.0, lebih agresif untuk cue padat).
+     Edge-tts cap 1.5 cukup krn Azure efficient. Supertonic flow-matching butuh cap 2.0.
+  4. Re-introduce TRUNCATE ke next_start + crossfade_samples (2 lokasi: _run_generate
+     + main_srt loop). Mirror v0.2 pattern TAPI dengan smart_fit regenerate dulu (v0.3).
+     v0.2 gagal krn gak regenerate → natural overflow besar → TRUNCATE brutal cut text.
+     v0.4 regenerate speed=min(need, cap=2.0) dulu → audio lebih pendek → TRUNCATE hanya
+     sisa overflow kecil (need > cap edge-case). Fade dari next_start ke next_start+150ms.
+
+  Hasil expected: cue gak terpotong di akhir lagi. Untuk need ≤ 2.0, audio muat di cue slot
+  (regenerate speed=min(need, 2.0)). Untuk need > 2.0 (sangat padat), TRUNCATE ke 150ms
+  crossfade window — text terpotong hanya jika text lebih panjang dari cue slot (unavoidable).
 
 v0.3 update (30 Nov 2026) — Smart Fit adopt edge-tts v7.6 pattern + hapus TRUNCATE:
   USER REQUEST: "ada banyak masalah, saya mau adopsi model edge-tts untuk diterapkan di
@@ -23,8 +54,9 @@ v0.3 update (30 Nov 2026) — Smart Fit adopt edge-tts v7.6 pattern + hapus TRUN
      Ganti fade_out_end saja (mirror edge-tts). mix_into_buffer handle crossfade 150ms,
      audio overflow di-crossfade bukan dipotong brutal.
 
-  Hasil: cue gak terpotong lagi. Audio muat di cue slot (need <= cap 1.5) atau di-crossfade
-  dengan cue next (need > cap 1.5, edge-case). Cap 1.5 = speedup maksimal 1.5x natural.
+  Catatan v0.4: v0.3 hapus TRUNCATE total ternyata kurang optimal untuk Supertonic (natural
+  audio lebih panjang dari edge-tts). v0.4 balik TRUNCATE tapi dengan smart_fit regenerate
+  dulu — kombinasi v0.2 (TRUNCATE) + v0.3 (smart_fit adopt edge-tts).
 
 v0.2 (sebelumnya) — SRT Pro mode multi-voice auto-gender via inaSpeechSegmenter:
   - 3 Mode: SRT Standar (single voice), SRT Pro (multi-voice auto-gender), Narration
@@ -158,7 +190,7 @@ if _MISSING_DEPS:
 # ============================================================
 # Constants
 # ============================================================
-VERSION = 'v0.3'
+VERSION = 'v0.4'
 
 OUTPUT_SAMPLE_RATE = 24000   # SRT mode: mix-tui compat (resample dari supertonic native)
 OUTPUT_CHANNELS = 1
@@ -169,7 +201,7 @@ NARR_CHANNELS = 2
 
 CROSSFADE_MS = 150
 TRIM_HEAD_DB = -30
-TRIM_TAIL_DB = -30
+TRIM_TAIL_DB = -20          # v0.4: -30 → -20 (Supertonic flow-matching trailing artifacts lebih agresif trim)
 TRIM_PADDING_MS = 30
 NORMALIZE_DBFS = -2.0
 NOISE_FLOOR_DB = -50.0
@@ -641,12 +673,12 @@ def clear_screen():
 
 def print_banner():
     print('╔' + '═' * 64 + '╗')
-    print('║  🗣️  Supertonic TTS TUI v0.1 — subtitlekit model (Supertone 3) ║')
+    print(f'║  🗣️  Supertonic TTS TUI {VERSION} — subtitlekit model (Supertone 3) ║')
     print('║' + ' ' * 64 + '║')
     print('║  Backend : Supertonic 3 ONNX (~99M params, deterministic)      ║')
     print('║  Voices  : 10 builtin (M1-M5/F1-F5) — NO cloning, no drift     ║')
     print('║  Speed   : RTF ~0.012-0.018 M4 CPU (~100x OmniVoice)            ║')
-    print('║  Pattern : edge-tts-tui v7.5 algoritma + supertonic engine     ║')
+    print('║  Pattern : edge-tts-tui v7.6 algoritma + supertonic engine     ║')
     print('╚' + '═' * 64 + '╝')
     print()
 
@@ -834,15 +866,26 @@ def _run_generate(entries, cue_voices, output_dir, prefix, language, smart_fit, 
 
             this_audio_end = position + len(final_audio)
 
-            # v0.3: hapus TRUNCATE brutal (adopt edge-tts v7.6 pattern).
-            # Edge-tts v7.6 gak TRUNCATE audio overflow — cuma set fade_out_end,
-            # mix_into_buffer handle crossfade 150ms dengan cue next.
-            # TRUNCATE bikin cue terpotong (user complaint "masih banyak cue terpotong").
+            # v0.4: TRUNCATE overflow ke crossfade window (mirror v0.2 pattern).
+            # Bedanya v0.4 vs v0.2: v0.4 regenerate dulu via smart_fit (speed=min(need, cap=2.0)).
+            # TRUNCATE hanya untuk sisa overflow setelah speedup (need > cap edge-case).
+            # v0.2 gagal krn gak regenerate (threshold fits_in_crossfade) → natural overflow
+            # besar → TRUNCATE brutal cut text. v0.4 regenerate dulu, TRUNCATE hanya sisa kecil.
+            # v0.3 hapus TRUNCATE total → audio overflow besar di-fade dari next_start ke end →
+            # user dengar fade panjang = "terpotong di akhir". v0.4 balik TRUNCATE ke 150ms window.
             fade_out_end = None
             if next_entry:
                 next_start_samples = int(next_entry['start'] * OUTPUT_SAMPLE_RATE)
                 if this_audio_end > next_start_samples:
                     fade_out_end = next_start_samples
+                    max_end = next_start_samples + crossfade_samples
+                    if this_audio_end > max_end:
+                        cut_idx = max_end - position
+                        if 0 < cut_idx < len(final_audio):
+                            final_audio = final_audio[:cut_idx]
+                            this_audio_end = position + len(final_audio)
+                            if SMART_FIT_DEBUG:
+                                print(f'  [cue {cue_idx}] TRUNCATE sisa overflow to {crossfade_samples/OUTPUT_SAMPLE_RATE:.3f}s window (after smart_fit speedup)')
 
             mix_into_buffer(all_audio, final_audio, position,
                             fade_out_end=fade_out_end, fade_in_start=fade_in_start, fade_len=fade_len)
@@ -999,12 +1042,12 @@ def main_srt_pro():
     cap_choice = questionary.select(
         'Smart Fit cap (max speed):',
         choices=[
-            '1.5x (clean, recommended)',
-            '2.0x (cepat, sedikit robotik untuk cue padat)',
-            '1.25x (paling natural, lebih sering overflow)',
+            '2.0x (recommended Supertonic — fit cue padat, kurangi terpotong)',
+            '1.5x (clean, sedikit lebih natural tapi lebih sering overflow)',
+            '1.25x (paling natural, sering overflow untuk cue padat)',
             'OFF (no smart fit, natural only)',
         ],
-        default='1.5x (clean, recommended)',
+        default='2.0x (recommended Supertonic — fit cue padat, kurangi terpotong)',
     ).ask()
     if 'OFF' in cap_choice:
         smart_fit = False
@@ -1169,12 +1212,12 @@ def main_srt():
     cap_choice = questionary.select(
         'Smart Fit cap (max speed):',
         choices=[
-            '1.5x (clean, recommended)',
-            '2.0x (cepat, sedikit robotik untuk cue padat)',
-            '1.25x (paling natural, lebih sering overflow)',
+            '2.0x (recommended Supertonic — fit cue padat, kurangi terpotong)',
+            '1.5x (clean, sedikit lebih natural tapi lebih sering overflow)',
+            '1.25x (paling natural, sering overflow untuk cue padat)',
             'OFF (no smart fit, natural only)',
         ],
-        default='1.5x (clean, recommended)',
+        default='2.0x (recommended Supertonic — fit cue padat, kurangi terpotong)',
     ).ask()
     if 'OFF' in cap_choice:
         smart_fit = False
@@ -1319,15 +1362,26 @@ def main_srt():
 
             this_audio_end = position + len(final_audio)
 
-            # v0.3: hapus TRUNCATE brutal (adopt edge-tts v7.6 pattern).
-            # Edge-tts v7.6 gak TRUNCATE audio overflow — cuma set fade_out_end,
-            # mix_into_buffer handle crossfade 150ms dengan cue next.
-            # TRUNCATE bikin cue terpotong (user complaint "masih banyak cue terpotong").
+            # v0.4: TRUNCATE overflow ke crossfade window (mirror v0.2 pattern).
+            # Bedanya v0.4 vs v0.2: v0.4 regenerate dulu via smart_fit (speed=min(need, cap=2.0)).
+            # TRUNCATE hanya untuk sisa overflow setelah speedup (need > cap edge-case).
+            # v0.2 gagal krn gak regenerate (threshold fits_in_crossfade) → natural overflow
+            # besar → TRUNCATE brutal cut text. v0.4 regenerate dulu, TRUNCATE hanya sisa kecil.
+            # v0.3 hapus TRUNCATE total → audio overflow besar di-fade dari next_start ke end →
+            # user dengar fade panjang = "terpotong di akhir". v0.4 balik TRUNCATE ke 150ms window.
             fade_out_end = None
             if next_entry:
                 next_start_samples = int(next_entry['start'] * OUTPUT_SAMPLE_RATE)
                 if this_audio_end > next_start_samples:
                     fade_out_end = next_start_samples
+                    max_end = next_start_samples + crossfade_samples
+                    if this_audio_end > max_end:
+                        cut_idx = max_end - position
+                        if 0 < cut_idx < len(final_audio):
+                            final_audio = final_audio[:cut_idx]
+                            this_audio_end = position + len(final_audio)
+                            if SMART_FIT_DEBUG:
+                                print(f'  [cue {cue_idx}] TRUNCATE sisa overflow to {crossfade_samples/OUTPUT_SAMPLE_RATE:.3f}s window (after smart_fit speedup)')
 
             mix_into_buffer(all_audio, final_audio, position,
                             fade_out_end=fade_out_end, fade_in_start=fade_in_start, fade_len=fade_len)
