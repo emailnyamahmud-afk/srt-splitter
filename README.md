@@ -15,7 +15,7 @@ ID jalan end-to-end (12 TUI production + 5 untested). Jawa jalan via Gemini TTS 
 | 3 | kamus-tui.py | User edit kamus JSON manual (sebelum DB) | ✅ Production (audit) |
 | 4 | Web app | Translate SRT Indonesia → Jawa (kamus Supabase) | ⚠ Prototype |
 | 5 | SRT editor (web) | Pakai SRT Indonesia (Jawa nunggu kamus+web) | ⏳ Pending |
-| 6 | edge-tts-tui.py v7.5 | TTS SRT + Narration (Indonesia, paralel-safe, lock file, 429 retry) | ✅ Production default |
+| 6 | edge-tts-tui.py v7.6 | TTS SRT + Narration (Indonesia, paralel-safe, lock file, 429 retry, SSD work + HDD arsip split 29 Nov 2026) | ✅ Production default |
 | 7 | mix-tui.py v3.11 | Mix MP4 + audio → final video (6 mode + logo + fade + force 1080p + audio 48000 Hz stereo + 1:1 square mode) | ✅ Production (1:1 VLC confirmed 14 Nov 2026) |
 | 8 | whisper-tui.py v2.2 | Generate SRT dari audio (whisper.cpp, Metal GPU M1, fix search model path 29 Nov 2026) | ✅ Production (Metal GPU, 5.3x realtime, 20 min for 2h audio) |
 | 9 | srt-editor-tui.py v1.0.0 | Fix typo/konteks SRT hasil translate (glossary + bulk replace) | ✅ Production |

@@ -11,7 +11,7 @@ Python TUI untuk workflow dubbing bahasa eksternal → Indonesia / Jawa / Sunda.
 | 3 | kamus-tui.py v16 | ✅ Production (audit) |
 | 4 | Web app | ⚠ Prototype |
 | 5 | SRT editor (web) | ⏳ Pending |
-| 6 | edge-tts-tui.py v7.5 (SRT + Narration mode, ID only, paralel-safe) | ✅ Production default |
+| 6 | edge-tts-tui.py v7.6 (SRT + Narration mode, ID only, paralel-safe, SSD work + HDD arsip split 29 Nov 2026) | ✅ Production default |
 | 7 | mix-tui.py v3.11.7 (force 1080p + audio 48000Hz stereo + 1:1 square mode + ffmpeg-full keg-only path detection) | ✅ Production (1:1 VLC confirmed 14 Nov 2026) |
 | 8 | whisper-tui.py v2.2 (whisper.cpp, Metal GPU, fix search model path 29 Nov 2026) | ✅ Production |
 | 9 | srt-editor-tui.py v1.0.0 (fix typo SRT translate) | ✅ Production |
@@ -53,7 +53,7 @@ Python TUI untuk workflow dubbing bahasa eksternal → Indonesia / Jawa / Sunda.
 | yt-dlp-tui.py v6.6.1 | 1 | Download MP4 + MP3 + multi-SRT (ID+EN, SABR bypass + reload fix) | HDD/input/ |
 | demucs-tui.py | 2 | Vocal separation (M1 MPS) | HDD/demucs/ |
 | kamus-tui.py v16 | 3 | TUI editor jv.wiktionary.json | SSD |
-| edge-tts-tui.py v7.5 | 6 | TTS SRT + Narasi (Indonesia, paralel-safe) | HDD/tts/ |
+| edge-tts-tui.py v7.6 | 6 | TTS SRT + Narasi (Indonesia, paralel-safe, SSD work + HDD arsip split) | SSD .tts-work/ → HDD/tts/ |
 | mix-tui.py v3.11.7 | 7 | Final mix (force 1080p, audio 48000Hz stereo, +1:1 square mode VLC confirmed, ffmpeg-full path detect) | HDD/mix/ |
 | whisper-tui.py v2.2 | 8 | Generate SRT dari audio (Metal GPU, fix search model path 29 Nov 2026) | HDD/input/ |
 | srt-editor-tui.py v1.0.0 | 9 | Fix typo SRT hasil translate | HDD/input/ |
@@ -300,19 +300,29 @@ python3 talkinghead-tui.py    # foto green screen + narasi-JV → {stem}-talking
 python3 kamus-tui.py
 ```
 
-## edge-tts-tui v7.5 — Production Default (SRT + Narasi)
+## edge-tts-tui v7.6 — Production Default (SRT + Narasi, SSD work + HDD arsip split)
 
 2 mode (mirror pattern):
 - **SRT mode**: Dub per cue dari subtitle (Indonesia only)
 - **Narration mode**: 1 naskah plain text → 1 WAV (Indonesia only) → feed review-mix-tui / konten-tui
 
-Paralel-safe: 2-3 TTS paralel di terminal berbeda. Lock file detect prefix collision.
+**v7.6 SSD work + HDD arsip split (29 Nov 2026)**:
+- `TTS_WORK_DIR` (SSD `~/Dubbing/.tts-work/`) = temp kerja: per-cue cache MP3 + lock file + WAV generate. Cepat IO random untuk ribuan file kecil cache.
+- `TTS_DIR` (HDD `/Volumes/HDD/Dubbing/tts/`) = arsip final. WAV di-move ke sini di akhir setelah user konfirmasi prompt "Move WAV ke HDD arsip final?".
+- Cache persistent di SSD untuk resume (kalau user belum klik hapus = cache tetap untuk cue yg sudah generate). Default cleanup dinamis: Yes kalau 100% sukses, No kalau ada fail.
+- Mode Narasi: input .txt dari drag Finder manapun (path bebas via questionary.text, gak hardcoded TTS_DIR/REVIEW_DIR). List .txt dari cwd + TTS_DIR + REVIEW_DIR sebagai quick select opsional.
+- Backward compatible: mix-tui tetap cari dub di TTS_DIR root (glob non-recursive) — krn WAV di-move ke TTS_DIR di akhir v7.6.
+- Alasan: user merasa edge-tts work di HDD = kadang lambat. HDD = untuk arsip final = tempat simpan file.
+
+Paralel-safe: 2-3 TTS paralel di terminal berbeda. Lock file detect prefix collision. Lock file di SSD TTS_WORK_DIR.
 
 | Instance | RAM | Mac 16GB |
 |----------|-----|---------|
 | 1 | ~1.6 GB | Aman |
 | 2 | ~3.2 GB | Aman |
 | 3 | ~4.8 GB | Aman |
+
+SSD space peak ~250-450 MB per chapter (cache + WAV temp), sequential (1 selesai = free). SSD free 90GB user = OK.
 
 Free, no API key, unlimited. Cocok untuk produksi Indonesia stabil.
 

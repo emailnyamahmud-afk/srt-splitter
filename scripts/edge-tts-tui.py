@@ -1,6 +1,20 @@
 #!/usr/bin/env python3
 """
-edge-tts-tui.py v7.5 — TUI Generate TTS dari SRT + Narration (lokal, gratis, Indonesia only)
+edge-tts-tui.py v7.6 — TUI Generate TTS dari SRT + Narration (lokal, gratis, Indonesia only)
+
+v7.6 update (29 Nov 2026) — SSD work + HDD archive split:
+  USER REQUEST: "edge-tts work di HDD = kadang lambat. HDD = untuk arsip final = tempat simpan file.
+  Proses terjadi di SSD, setelah selesai = hapus cache dan move file audio di output HDD."
+  - config.py: tambah TTS_WORK_DIR = SSD_HOME / '.tts-work' (SSD temp, cepat IO ribuan MP3 cache)
+  - Step 2 default output_dir: TTS_DIR (HDD) → TTS_WORK_DIR (SSD). User masih bisa override manual.
+  - cache_dir + lock file + WAV generate: SEMUA di SSD (default TTS_WORK_DIR)
+  - Setelah WAV jadi: prompt user "Move WAV ke HDD (arsip final)?" → Yes: shutil.move ke TTS_DIR
+  - Setelah move (atau skip): prompt "Hapus cache SSD?" default Yes kalau 100% sukses, No kalau ada fail
+    → cache persistent di SSD kalau user belum klik hapus = bisa resume (SRT mode, cue yg sudah generate)
+  - Mode Narasi: input .txt dari drag finder manapun (path bebas via questionary.text, gak hardcoded TTS_DIR/REVIEW_DIR)
+  - SSD space peak ~250-450 MB per chapter (cache + WAV temp), sequential (1 selesai = free). SSD free 90GB user = OK.
+  - Resume support: cache + lock persistent di SSD. Kalau Ctrl+C mid-process → cache utuh, lanjut session sama.
+    Cross-session juga resume kalau user pilih TTS_WORK_DIR yg sama + prefix sama (lock di-release saat exit).
 
 v7.5 update (3 Nov 2026) — Narration mode (1 naskah plain text → 1 WAV):
   - Mode selection: SRT (existing) / Narration (NEW)
@@ -12,11 +26,12 @@ v7.4 update (26 Okt 2026) — Paralel support:
   FIX: User mau generate 2 TTS paralel di Mac 16GB (jam 22:00 → pagi ready 2 file).
   Solusi: lock file + prefix auto-suggest + 429 retry + PID display.
 
-  Strategi tetap flat di TTS_DIR (backward compatible dengan mix-tui.py v3.8.1
-  yang cari dub di TTS_DIR root dengan glob non-recursive).
+  Strategi tetap flat di output_dir (default v7.6: TTS_WORK_DIR SSD, fallback TTS_DIR HDD).
+  Backward compatible dengan mix-tui.py v3.8.1 yang cari dub di TTS_DIR root dengan glob non-recursive
+  (karena WAV di-move ke TTS_DIR di akhir v7.6).
 
   Yang baru di v7.4:
-  - Lock file: tts/.{prefix}.lock dengan PID — detect kalau prefix dipakai process lain
+  - Lock file: {output_dir}/.{prefix}.lock dengan PID — detect kalau prefix dipakai process lain
   - Prefix auto-suggest: kalau collision → tanya "ganti jadi {prefix}-2?"
   - PID display di header (tracking paralel di Activity Monitor)
   - 429 retry: 30s → 60s → 120s → skip + log (auto-recover kalau Microsoft throttle)
@@ -60,12 +75,14 @@ Install:
 
 Usage:
   python3 edge-tts-tui.py
-  (pilih SRT, output dir, voice, cap → generate → WAV)
+  (pilih SRT, output dir default SSD TTS_WORK_DIR, voice, cap → generate → WAV di SSD → prompt move ke HDD)
 
-Output:
-  {output_dir}/{prefix}-audio-id-dub.wav   (WAV 24kHz mono 16-bit)
-  {output_dir}/.cache/{prefix}-cue-*.mp3   (per-cue cache, bisa dihapus)
-  {output_dir}/.{prefix}.lock              (lock file, auto-delete saat selesai)
+Output (v7.6, default TTS_WORK_DIR SSD):
+  {output_dir}/{prefix}-audio-id-dub.wav   (WAV 24kHz mono 16-bit, generate di SSD)
+  {output_dir}/.cache/{prefix}-cue-*.mp3   (per-cue cache di SSD, persistent untuk resume)
+  {output_dir}/.{prefix}.lock              (lock file di SSD, auto-delete saat selesai normal)
+  → Setelah WAV jadi: prompt "Move WAV ke HDD?" → Yes: shutil.move ke TTS_DIR/{prefix}-audio-id-dub.wav
+  → Setelah move: prompt "Hapus cache SSD?" default Yes kalau 100% sukses
 """
 
 import os
@@ -82,7 +99,7 @@ from pathlib import Path
 from datetime import datetime, timedelta
 
 # === Version + paralel constants ===
-VERSION = 'v7.5'
+VERSION = 'v7.6'
 # 429 retry backoff schedule (detik). Total max ~3.5 menit per cue kalau semua gagal.
 RATE_LIMIT_BACKOFF = [30, 60, 120]
 
@@ -819,7 +836,7 @@ def main():
 
     # Step 1: Pilih SRT (default: HDD/input/)
     print('▶ Step 1/6: Pilih SRT')
-    from config import INPUT_DIR, TTS_DIR, ensure_hdd
+    from config import INPUT_DIR, TTS_DIR, TTS_WORK_DIR, ensure_hdd
     if ensure_hdd():
         default_srt_dir = str(INPUT_DIR)
     else:
@@ -846,20 +863,27 @@ def main():
     print(f'  ✓ {srt_path}')
     print()
 
-    # Step 2: Output dir (default: HDD/tts/)
-    print('▶ Step 2/6: Pilih output directory')
-    if ensure_hdd():
-        default_out = str(TTS_DIR)
-    else:
-        default_out = os.path.dirname(os.path.abspath(srt_path))
+    # Step 2: Output dir (default v7.6: SSD TTS_WORK_DIR untuk cepat IO cache ribuan MP3)
+    # HDD tetap arsip final — WAV di-move ke TTS_DIR di akhir setelah user konfirmasi.
+    print('▶ Step 2/6: Pilih output directory (SSD work dir default, cepat IO)')
+    # v7.6: default ke SSD TTS_WORK_DIR (cepat IO ribuan MP3 cache + lock + WAV generate).
+    # HDD plugged in tetap di-cek (untuk move final WAV ke TTS_DIR di akhir).
+    ensure_hdd()  # cek HDD colok (untuk move final WAV ke HDD arsip)
+    os.makedirs(str(TTS_WORK_DIR), exist_ok=True)  # pastikan SSD work dir ada
+    default_out = str(TTS_WORK_DIR)
     output_dir = questionary.text(
-        'Output directory:',
+        f'Output directory (SSD = cepat, HDD = arsip final dipindah di akhir):',
         default=default_out,
     ).ask()
     if not output_dir:
         output_dir = default_out
+    output_dir = os.path.expanduser(output_dir)
     os.makedirs(output_dir, exist_ok=True)
-    print(f'  ✓ {output_dir}')
+    is_ssd_work = os.path.abspath(output_dir).startswith(os.path.expanduser('~'))
+    if is_ssd_work:
+        print(f'  ✓ {output_dir} (SSD — proses cepat, WAV akan di-prompt move ke HDD di akhir)')
+    else:
+        print(f'  ✓ {output_dir} (HDD — proses langsung di HDD, gak ada move step)')
     print()
 
     # Step 3: Voice
@@ -1128,20 +1152,60 @@ def main():
     print(f'  ✓ WAV 24kHz mono 16-bit PCM')
     print()
 
-    # Cleanup cache (opsional)
-    cache_files = [f for f in os.listdir(cache_dir) if f.startswith(prefix)]
-    cache_size_mb = sum(os.path.getsize(os.path.join(cache_dir, f)) for f in cache_files) / 1024 / 1024
-    if cache_files and questionary.confirm(f'Hapus cache ({len(cache_files)} MP3, {cache_size_mb:.1f} MB)?', default=False).ask():
-        for f in cache_files:
-            os.unlink(os.path.join(cache_dir, f))
-        try:
-            os.rmdir(cache_dir)
-        except OSError:
-            pass
-        print('  ✓ Cache dihapus')
+    # === v7.6: Move WAV ke HDD arsip final (kalau output_dir di SSD) ===
+    # User request: "proses di SSD, setelah selesai = hapus cache dan move file audio di output HDD"
+    # HDD = arsip final (tempat simpan file). SSD = work dir cepat (cache + lock + WAV generate).
+    final_wav_path = output_wav  # default: tetap di output_dir
+    if is_ssd_work and ensure_hdd():
+        # output_dir di SSD, HDD colok → tawarkan move ke TTS_DIR (HDD arsip final)
+        hdd_wav_path = os.path.join(str(TTS_DIR), f'{prefix}-audio-id-dub.wav')
+        print(f'▶ Move WAV ke HDD arsip final?')
+        print(f'  SSD (sekarang): {output_wav}')
+        print(f'  HDD (arsip)   : {hdd_wav_path}')
+        # Kalau fail_count > 0 = belum selesai sempurna, default No (user inspect dulu).
+        # Kalau 100% sukses = default Yes (move ke HDD arsip).
+        move_default = (fail_count == 0)
+        if questionary.confirm('Move WAV ke HDD arsip final?', default=move_default).ask():
+            try:
+                # Kalau file HDD lama ada (overwrite), hapus dulu supaya shutil.move gak error
+                if os.path.exists(hdd_wav_path):
+                    os.unlink(hdd_wav_path)
+                shutil.move(output_wav, hdd_wav_path)
+                final_wav_path = hdd_wav_path
+                print(f'  ✓ WAV di-move ke HDD: {hdd_wav_path}')
+            except Exception as e:
+                print(f'  ⚠ Move gagal: {e}')
+                print(f'    WAV tetap di SSD: {output_wav}')
+                final_wav_path = output_wav
+        else:
+            print(f'  WAV tetap di SSD (gak di-move): {output_wav}')
+            final_wav_path = output_wav
+        print()
+
+    # Cleanup cache (opsional, persistent kalau user belum klik = bisa resume)
+    # User request: "prompt user tiap akhir = user memastikan wav jadi dan cache terhapus setelah user klik,
+    #                jika belum selesai = cache masih ada di SSD = bisa resume"
+    # v7.6: default dinamis — Yes kalau 100% sukses (gak butuh resume), No kalau ada fail (butuh resume).
+    cache_files = [f for f in os.listdir(cache_dir) if f.startswith(prefix)] if os.path.isdir(cache_dir) else []
+    cache_size_mb = sum(os.path.getsize(os.path.join(cache_dir, f)) for f in cache_files) / 1024 / 1024 if cache_files else 0
+    cleanup_default = (fail_count == 0 and success_count > 0)
+    if cache_files:
+        resume_hint = '' if cleanup_default else ' (gak hapus = bisa resume cue yg belum selesai)'
+        if questionary.confirm(f'Hapus cache SSD ({len(cache_files)} MP3, {cache_size_mb:.1f} MB)?{resume_hint}', default=cleanup_default).ask():
+            for f in cache_files:
+                os.unlink(os.path.join(cache_dir, f))
+            try:
+                os.rmdir(cache_dir)
+            except OSError:
+                pass
+            print(f'  ✓ Cache dihapus ({cache_size_mb:.1f} MB freed)')
+        else:
+            print(f'  Cache disimpan: {cache_dir} ({cache_size_mb:.1f} MB)')
+            print(f'  Kalau generate ulang SRT sama + prefix sama → cache dipakai (resume)')
     else:
-        print(f'  Cache disimpan: {cache_dir} ({cache_size_mb:.1f} MB)')
-        print(f'  Kalau generate ulang SRT sama → cache dipakai (resume)')
+        print(f'  Cache kosong ({cache_dir})')
+    print()
+    print(f'  ✓ Final WAV: {final_wav_path} ({file_size_mb:.1f} MB)')
 
     print()
     print('═' * 64)
@@ -1172,55 +1236,70 @@ def main_narration():
     import wave
     import struct
 
-    print('\n🎙️  Narration Mode (v7.5)')
-    print('   Input: naskah plain text → Output: 1 WAV panjang')
+    print('\n🎙️  Narration Mode (v7.6)')
+    print('   Input: naskah plain text (drag dari Finder manapun) → Output: 1 WAV panjang')
+    print('   v7.6: kerja di SSD (cepat), move WAV ke HDD arsip final di akhir')
     print()
 
-    from config import TTS_DIR, REVIEW_DIR, ensure_hdd
+    from config import TTS_DIR, REVIEW_DIR, TTS_WORK_DIR, ensure_hdd
 
-    if ensure_hdd():
-        default_search = str(TTS_DIR)
-        default_out = str(TTS_DIR)
-    else:
-        default_search = os.getcwd()
-        default_out = os.getcwd()
+    # v7.6: kerja di SSD (TTS_WORK_DIR), HDD tetap arsip final (TTS_DIR untuk move di akhir)
+    ensure_hdd()  # cek HDD colok (untuk move final WAV ke HDD arsip di akhir)
+    os.makedirs(str(TTS_WORK_DIR), exist_ok=True)  # pastikan SSD work dir ada
+    default_out = str(TTS_WORK_DIR)  # SSD (cepat IO)
 
-    # Step 1: Pilih naskah.txt
-    print('▶ Step 1: Pilih naskah (.txt)')
+    # Step 1: Pilih naskah.txt — v7.6: drag dari Finder manapun (path bebas)
+    print('▶ Step 1: Naskah (.txt) — drag dari Finder manapun ke sini')
+    # List .txt dari cwd + TTS_DIR + REVIEW_DIR sebagai quick select (opsional)
     txt_files = []
     for ext in ['txt']:
-        for d in [default_search, str(REVIEW_DIR), os.getcwd()]:
+        for d in [os.getcwd(), str(TTS_DIR), str(REVIEW_DIR), default_out]:
             if Path(d).exists():
                 for f in Path(d).glob(f'*.{ext}'):
                     txt_files.append(str(f))
     txt_files = sorted(set(txt_files))
+    # Utama: ketik/drag path (default utama). Bonus: quick select dari folder umum.
     if txt_files:
-        choices = [os.path.basename(f) for f in txt_files] + ['[Ketik path manual]']
-        sel = questionary.select('Naskah:', choices=choices, default=choices[0]).ask()
-        if sel == '[Ketik path manual]':
-            naskah_path = questionary.text('Path naskah:').ask()
+        choices = ['[Ketik/drag path .txt manual]'] + [os.path.basename(f) for f in txt_files]
+        sel = questionary.select('Naskah (atau pilih dari list):', choices=choices, default=choices[0]).ask()
+        if sel == '[Ketik/drag path .txt manual]':
+            naskah_path = questionary.text('Drag file .txt dari Finder ke sini (paste path):').ask()
         else:
+            # Cari full path matching basename
+            naskah_path = None
             for f in txt_files:
                 if os.path.basename(f) == sel:
                     naskah_path = f
                     break
     else:
-        naskah_path = questionary.text('Tidak ada .txt. Ketik path lengkap:').ask()
+        naskah_path = questionary.text('Drag file .txt dari Finder ke sini (paste path):').ask()
+    naskah_path = os.path.expanduser(naskah_path) if naskah_path else ''
+    # Strip quotes kalau user drag dari Finder (macOS terminal kasih quoted path)
+    naskah_path = naskah_path.strip().strip('"').strip("'")
     if not naskah_path or not os.path.isfile(naskah_path):
         print('❌ File naskah tidak ditemukan.')
         return
     print(f'  ✓ {naskah_path}')
     print()
 
-    # Step 2: Output dir + filename
-    print('▶ Step 2: Output')
+    # Step 2: Output dir + filename — v7.6: default SSD TTS_WORK_DIR, move ke HDD di akhir
+    print('▶ Step 2: Output (SSD work dir default, move ke HDD di akhir)')
     naskah_stem = Path(naskah_path).stem
     default_wav = os.path.join(default_out, f'{naskah_stem}-narasi.wav')
-    output_wav = questionary.text('Output WAV:', default=default_wav).ask()
+    output_wav = questionary.text(
+        f'Output WAV (SSD = cepat, HDD = arsip final dipindah di akhir):',
+        default=default_wav,
+    ).ask()
     if not output_wav:
         output_wav = default_wav
+    output_wav = os.path.expanduser(output_wav)
     os.makedirs(os.path.dirname(output_wav), exist_ok=True)
-    print(f'  ✓ {output_wav}')
+    # Deteksi SSD vs HDD untuk move step di akhir
+    is_ssd_work_narasi = os.path.abspath(output_wav).startswith(os.path.expanduser('~'))
+    if is_ssd_work_narasi:
+        print(f'  ✓ {output_wav} (SSD — proses cepat, WAV akan di-prompt move ke HDD di akhir)')
+    else:
+        print(f'  ✓ {output_wav} (HDD — proses langsung di HDD, gak ada move step)')
     print()
 
     # Step 3: Voice
@@ -1361,13 +1440,39 @@ def main_narration():
     except OSError:
         pass
 
-    # Hasil
+    # Hasil — v7.6: prompt move WAV ke HDD arsip final (kalau output di SSD)
     if os.path.exists(output_wav):
         size_mb = os.path.getsize(output_wav) / 1024 / 1024
+        final_wav_path = output_wav
         print(f'\n📁 Output: {os.path.basename(output_wav)} ({size_mb:.1f} MB)')
         print(f'   Path   : {output_wav}')
+
+        # v7.6: Move WAV ke HDD arsip final (kalau output_wav di SSD)
+        if is_ssd_work_narasi and ensure_hdd():
+            hdd_wav_path = os.path.join(str(TTS_DIR), f'{naskah_stem}-narasi.wav')
+            print(f'\n▶ Move WAV ke HDD arsip final?')
+            print(f'  SSD (sekarang): {output_wav}')
+            print(f'  HDD (arsip)   : {hdd_wav_path}')
+            if questionary.confirm('Move WAV ke HDD arsip final?', default=True).ask():
+                try:
+                    if os.path.exists(hdd_wav_path):
+                        os.unlink(hdd_wav_path)
+                    shutil.move(output_wav, hdd_wav_path)
+                    final_wav_path = hdd_wav_path
+                    print(f'  ✓ WAV di-move ke HDD: {hdd_wav_path}')
+                except Exception as e:
+                    print(f'  ⚠ Move gagal: {e}')
+                    print(f'    WAV tetap di SSD: {output_wav}')
+                    final_wav_path = output_wav
+            else:
+                print(f'  WAV tetap di SSD (gak di-move): {output_wav}')
+
+        print(f'\n   Final  : {final_wav_path}')
         print(f'\n🎬 Langkah berikutnya:')
         print(f'   python3 review-mix-tui.py  → mix MP4 + JSON + narasi.wav')
+        print(f'   python3 konten-tui.py      → konten sejarah (images + narasi.wav)')
+        print(f'   python3 talkinghead-tui.py → talking head (foto green screen + narasi JV)')
+        print(f'   python3 manim-shorts-tui.py → Shorts infografis (narasi.wav + SRT)')
     else:
         print('\n  ❌ Output gak ditemukan')
     print('═' * 64)

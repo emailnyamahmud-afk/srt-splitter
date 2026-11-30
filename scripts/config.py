@@ -32,6 +32,11 @@ MANIM_SHORTS_DIR = HDD_BASE / 'manim-shorts' # manim-shorts-tui output (infograf
 AUDIOBOOK_DIR = HDD_BASE / 'audiobook'       # mix-audiobook-tui output (audiobook MP4 per bab, TUI #21)
 AUDIOBOOK_INPUT_DIR = INPUT_DIR / 'audiobook' # mix-audiobook-tui input (HDD/input/audiobook/{judul}/season-N/)
 
+# SSD temp (untuk edge-tts v7.6+): cache per-cue + lock + WAV generate di SSD (cepat IO ribuan MP3)
+# HDD tetap arsip final (TTS_DIR) — WAV di-move ke HDD di akhir setelah user konfirmasi.
+# Cache persistent di SSD untuk resume (kalau user belum klik hapus = cache tetap untuk cue yg sudah generate).
+TTS_WORK_DIR = SSD_HOME / '.tts-work'        # edge-tts temp: cache + lock + WAV generate (SSD cepat)
+
 # Kamus + config
 KAMUS_JSON = SSD_HOME / 'jv.wiktionary.json' # Kamus di SSD (kecil, cepat load)
 ENV_FILE = HDD_BASE / '.env'                 # Supabase credentials di HDD

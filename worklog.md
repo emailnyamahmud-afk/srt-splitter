@@ -7885,3 +7885,79 @@ User tanya "apa beda faster-whisper python? dengan whisper cpp?" setelah diskusi
 - scripts/README.md: tambah section comparison engine + decision matrix setelah bug note whisper-tui. Fix status model #1 (whisper-tui FIXED v2.2).
 - worklog.md: entry ini.
 - TIDAK ada code change (diskusi engine dokumentasi saja, user belum minta patch engine switch).
+
+---
+
+## 29 Nov 2026 (malam) — edge-tts-tui v7.6: SSD work + HDD arsip split
+
+### Konteks
+User request: "kita akan diskusi edge-tts-tui. user mau proses terjadi di SSD, setelah selesai = hapus cache dan move file audio di output HDD. apakah bisa? kerjakan, soalnya user merasa edge tte work di HDD = kadang masih lambat, HDD = untuk arsip final = tempat simpan file."
+
+User jawab 4 pertanyaan klarifikasi saya:
+1. "prompt user tiap akhir = user memastikan wav jadi dan cache terhapus setelah user klik, jika belum selesai = cache masih ada di SSD = bisa resume"
+2. "cache persistent sesuai solusi" (gak auto-hapus, persistent untuk resume)
+3. "khusus narasi = user drag file narasi = dari finder manapun"
+4. "SSD masih free 90GB"
+
+### Patch v7.6 (4 file: config.py + edge-tts-tui.py + 4 docs)
+
+**config.py**: tambah `TTS_WORK_DIR = SSD_HOME / '.tts-work'` (SSD temp untuk edge-tts: cache + lock + WAV generate). Sekarang 18 path constants (sebelumnya 17).
+
+**edge-tts-tui.py v7.5 → v7.6** (1505 lines, +105 lines):
+- Header docstring + VERSION v7.5 → v7.6
+- SRT mode Step 2: default output_dir dari TTS_DIR (HDD) → TTS_WORK_DIR (SSD). User masih bisa override manual. Detect `is_ssd_work` (output_dir startswith `~`).
+- SRT mode post-encode: tambah 2 prompt
+  * "Move WAV ke HDD arsip final?" default dinamis: Yes kalau 100% sukses, No kalau ada fail. Yes → shutil.move(output_wav, TTS_DIR/{prefix}-audio-id-dub.wav).
+  * "Hapus cache SSD?" default dinamis: Yes kalau 100% sukses (gak butuh resume), No kalau ada fail (butuh resume cue yg belum selesai). Cache persistent di SSD kalau user belum klik hapus.
+- Narration mode: input .txt dari drag Finder manapun (path bebas via questionary.text default cwd, strip quotes dari macOS terminal drag). Bonus: quick select .txt dari cwd + TTS_DIR + REVIEW_DIR sebagai opsi list.
+- Narration mode Step 2: default output WAV ke TTS_WORK_DIR (SSD). Detect `is_ssd_work_narasi`.
+- Narration mode post-encode: tambah prompt "Move WAV ke HDD arsip final?" default Yes (narasi gak punya cache persistent krn temp_dir mkdtemp di /tmp, auto-cleanup).
+- Print final WAV path (SSD atau HDD tergantung user pilih move atau skip).
+
+### Alur v7.6
+```
+SRT mode:
+  Step 2 output_dir = ~/Dubbing/.tts-work/ (SSD default)
+  cache_dir = ~/Dubbing/.tts-work/.cache/{prefix}-cue-*.mp3 (SSD, persistent untuk resume)
+  lock file = ~/Dubbing/.tts-work/.{prefix}.lock (SSD)
+  WAV generate = ~/Dubbing/.tts-work/{prefix}-audio-id-dub.wav (SSD)
+  → prompt "Move WAV ke HDD?" Yes → shutil.move ke /Volumes/HDD/Dubbing/tts/{prefix}-audio-id-dub.wav
+  → prompt "Hapus cache SSD?" Yes (kalau sukses) → cleanup cache SSD
+
+Narration mode:
+  Step 1 input .txt = drag dari Finder manapun (path bebas, strip quotes)
+  Step 2 output WAV = ~/Dubbing/.tts-work/{stem}-narasi.wav (SSD default)
+  temp MP3 = /tmp/narration_tmp_*/narration_*.mp3 (auto-cleanup, gak persistent)
+  → prompt "Move WAV ke HDD?" Yes → shutil.move ke /Volumes/HDD/Dubbing/tts/{stem}-narasi.wav
+```
+
+### Trade-off v7.5 → v7.6
+| Aspek | v7.5 (HDD semua) | v7.6 (SSD work + HDD arsip) |
+|---|---|---|
+| IO cache ribuan MP3 | HDD (lambat, bottleneck SRT panjang) | SSD (cepat 5-10x IO random) |
+| WAV final write | HDD langsung | SSD → move ke HDD (1x HDD write) |
+| SSD space | gak dipakai | peak ~250-450 MB/chapter (sequential, SSD free 90GB OK) |
+| Resume cross-session | cache di HDD persistent | cache di SSD persistent (kalau user belum klik hapus) |
+| Crash recovery | cache + lock di HDD utuh | cache + lock di SSD utuh (lock di-release saat exit normal) |
+
+### Backward compatibility
+- mix-tui v3.8.1+ tetap cari dub di TTS_DIR root (glob non-recursive). v7.6 WAV di-move ke TTS_DIR di akhir → mix-tui tetap nemu dub.
+- User masih bisa override output_dir ke HDD (kalau mau proses langsung di HDD, skip move step). `is_ssd_work` detection handle ini.
+- Lock file location ikut output_dir (SSD default, HDD kalau user override).
+
+### Pelajaran AI
+1. **HDD bottleneck IO random**: ribuan file kecil MP3 cache (per-cue, ~50-100 KB each) di HDD = IO random lambat (HDD seek time ~10ms vs SSD ~0.1ms). SSD work dir = 5-10x speedup untuk SRT panjang.
+2. **SSD space peak = sequential, bukan accumulative**: 1 chapter selesai = move ke HDD + hapus cache = SSD free. SSD space peak ~250-450 MB per chapter, BUKAN 176 × 450 MB (untuk audiobook batch).
+3. **User control > auto-cleanup**: user mau konfirmasi tiap akhir ("user memastikan wav jadi dan cache terhapus setelah user klik"). Default dinamis (Yes kalau sukses, No kalau fail) = UX friendly tanpa kehilangan resume safety.
+4. **Drag Finder = strip quotes**: macOS terminal drag file ke questionary.text kasih quoted path (e.g. `'/Users/.../naskah.txt'`). v7.6 strip quotes + expanduser supaya path bebas dari drag Finder manapun.
+5. **Cache persistent = resume safety**: cache gak auto-hapus. Kalau Ctrl+C mid-process atau user jawab "No" di prompt cleanup → cache tetap di SSD untuk resume (SRT mode, cue yg sudah generate skip).
+
+### Action
+- config.py: + TTS_WORK_DIR (1 constant baru, sekarang 18 total)
+- edge-tts-tui.py: v7.5 → v7.6 (+105 lines, header + Step 2 + post-encode SRT + Narasi Step 1+2 + post-encode Narasi)
+- AGENTS.md: tabel TUI #6 v7.5→v7.6, config path constants 12→18 (+ TTS_WORK_DIR + AUDIOBOOK_DIR + AUDIOBOOK_INPUT_DIR yg missing), Aturan #11 v7.5→v7.6, Status section v7.5→v7.6
+- PROJECT_RULES.md: tabel TUI #6 v7.5→v7.6, config path constants 17→18 (+ TTS_WORK_DIR), Aturan edge-tts v7.5→v7.6
+- scripts/README.md: tabel TUI #6 v7.5→v7.6 (2 lokasi: tabel utama + Scripts section), dedicated section edge-tts v7.5→v7.6 + tambah SSD work + HDD arsip split block
+- README.md root: tabel TUI #6 v7.5→v7.6
+- worklog.md: entry ini
+- TIDAK ada referensi "mirror edge-tts v7.5 pattern" di TUI gemini/piper/voicestudio/supertonic di-update ke v7.6 — pattern algoritma (smart_fit + cache + lock + 2 mode) sama, v7.6 cuma tambah SSD work + move HDD (infrastruktur path, bukan algoritma).

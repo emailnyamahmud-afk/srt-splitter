@@ -27,7 +27,7 @@ Kamus: kamus-tui → jv.wiktionary.json → Supabase
 | 3 | kamus-tui v16 | ✅ (audit) |
 | 4 | Web app | ⚠ Prototype |
 | 5 | SRT editor (web) | ⏳ Pending |
-| 6 | edge-tts-tui v7.5 | ✅ (SRT + Narasi, ID only, paralel-safe) — production default |
+| 6 | edge-tts-tui v7.6 | ✅ (SRT + Narasi, ID only, paralel-safe, SSD work + HDD arsip split 29 Nov 2026) — production default |
 | 7 | mix-tui v3.11 | ✅ (force 1080p + audio 48000Hz + 1:1 square VLC confirmed 14 Nov 2026) |
 | 8 | whisper-tui v2.2 | ✅ (Metal GPU, fix search model path 29 Nov 2026) |
 | 9 | srt-editor-tui v1.0.0 | ✅ |
@@ -74,10 +74,10 @@ Kamus: kamus-tui → jv.wiktionary.json → Supabase
 
 ### config.py (di repo `scripts/config.py`, base path USER working dir)
 
-17 path constants, semua untuk USER working dir, BUKAN repo path:
+18 path constants, semua untuk USER working dir, BUKAN repo path (v7.6: + TTS_WORK_DIR SSD work untuk edge-tts):
 `SSD_HOME`, `HDD_BASE`, `INPUT_DIR`, `DEMUCS_DIR`, `TTS_DIR`, `MIX_DIR`,
 `SHORTS_DIR`, `PARTS_DIR`, `MERGED_DIR`, `REVIEW_DIR`, `KONTEN_DIR`,
-`MANIM_SHORTS_DIR`, `AUDIOBOOK_DIR`, `AUDIOBOOK_INPUT_DIR`,
+`MANIM_SHORTS_DIR`, `AUDIOBOOK_DIR`, `AUDIOBOOK_INPUT_DIR`, `TTS_WORK_DIR` (SSD work edge-tts v7.6),
 `KAMUS_JSON`, `ENV_FILE`, `SCRIPTS_DIR`
 
 Helper: `ensure_hdd()`, `ensure_kamus()`, `load_env()`
@@ -94,7 +94,7 @@ Helper: `ensure_hdd()`, `ensure_kamus()`, `load_env()`
 - **Standarisasi res+audio = kerjaan mix-tui v3.11** (mode 1:1 square = center crop source vertical → 1080x1080 IG feed, VLC confirmed 14 Nov 2026)
 - **merge-tui v1.9** = stream copy (no drift) jika format konsisten, standardize jika beda
 - **fix-merge-audio.py = DEPRECATED (masih ada di repo scripts/fix-merge-audio.py v1.4, tapi jangan pakai — gunakan merge-tui v1.9 audio stream copy)** (audio drift, failed experiment)
-- **edge-tts-tui v7.5 = production default** (SRT + Narasi, Indonesia only, paralel-safe, no API key)
+- **edge-tts-tui v7.6 = production default** (SRT + Narasi, Indonesia only, paralel-safe, no API key, SSD work + HDD arsip split: cache+lock+WAV generate di SSD TTS_WORK_DIR, WAV di-move ke HDD TTS_DIR di akhir setelah user konfirmasi prompt. Cache persistent di SSD untuk resume. Mode Narasi: input .txt drag dari Finder manapun.)
 - **review-mix-tui v1.0 = UNTESTED** (TUI #13, code di GitHub belum diuji di Mac) — input narasi dari edge-tts v7.5 / gemini-tts-tui v1.1 Narration
 - **konten-tui v1.0 = UNTESTED** (TUI #14, code di GitHub belum diuji di Mac) — input narasi dari edge-tts v7.5 / gemini-tts-tui v1.1 Narration
 - **gemini-tts-tui v1.1 = OPSI TAMBAHAN** (TUI #15, SRT + Narasi, ID + JV, butuh GEMINI_API_KEY)
