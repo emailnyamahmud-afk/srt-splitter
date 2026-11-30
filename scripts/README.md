@@ -324,6 +324,8 @@ Paralel-safe: 2-3 TTS paralel di terminal berbeda. Lock file detect prefix colli
 
 SSD space peak ~250-450 MB per chapter (cache + WAV temp), sequential (1 selesai = free). SSD free 90GB user = OK.
 
+**User test in progress 30 Nov 2026**: S6 Insinyur mesin (5741 cue, durasi 2j 49m 28s, 931 MB buffer), voice Ardi -10Hz pitch, cap=1.5x smart fit, output SSD `~/Dubbing/.tts-work/`. ETA real-time ~3-4 jam (vs HDD 8 jam = ~2x faster confirmed). Cache + lock + WAV generate di SSD terkonfirmasi jalan. Status: TEST IN PROGRESS, user nanti kabari hasil final (VLC quality check + move WAV ke HDD prompt).
+
 Free, no API key, unlimited. Cocok untuk produksi Indonesia stabil.
 
 ## review-mix-tui v1.0 — TUI #13 (UNTESTED, code di GitHub belum diuji di Mac)

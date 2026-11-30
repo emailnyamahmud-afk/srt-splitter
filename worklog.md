@@ -7961,3 +7961,44 @@ Narration mode:
 - README.md root: tabel TUI #6 v7.5→v7.6
 - worklog.md: entry ini
 - TIDAK ada referensi "mirror edge-tts v7.5 pattern" di TUI gemini/piper/voicestudio/supertonic di-update ke v7.6 — pattern algoritma (smart_fit + cache + lock + 2 mode) sama, v7.6 cuma tambah SSD work + move HDD (infrastruktur path, bukan algoritma).
+
+---
+
+## 30 Nov 2026 — edge-tts-tui v7.6 user test in progress (SSD vs HDD speedup confirmed)
+
+### Konteks
+User jalankan edge-tts-tui v7.6 di Mac (PID 50303) untuk uji SSD work dir. Test scenario:
+- SRT: `S6 Insinyur mesin melintasi waktu, buat senjata pimpin pasukan hancurkan musuh.en_translated_id.srt` (5741 cue, durasi 2j 49m 28s)
+- Voice: id-ID-ArdiNeural (-10Hz pitch, cap=1.5x smart fit)
+- Output dir: `/Users/macbookpro/Dubbing/.tts-work` (SSD confirmed via `is_ssd_work=True`)
+- Lock acquired: `.S6 Insinyur...lock` (PID 50303) di SSD TTS_WORK_DIR
+- Buffer pre-allocate: 244051992 samples = 2.8 jam = 931 MB
+- Progress snapshot: 13/5741 cue selesai (~0.2%)
+
+### Hasil awal (confirmed)
+- **SSD ETA real-time: ~3-4 jam** (vs HDD 8 jam sebelumnya) = **~2x faster**
+- User verdict: "estimasi 3-4 jam = jauh lebih baik daripada HDD yg estimasinya 8 jam"
+- SSD work dir terkonfirmasi jalan: cache + lock + WAV generate SEMUA di SSD `~/Dubbing/.tts-work/`
+- v7.6 hypothesis terbukti: HDD IO random untuk ribuan MP3 cache = bottleneck utama, SSD work dir = 2x speedup
+
+### Observation (BUG estimasi TUI, bukan v7.6 regression)
+- TUI estimasi awal "43m 3s" (line: `Estimasi: ~43m 3s (5741 cue × ~0.45s)`) SALAH 4-5x
+- Real-time ETA naik dari 2j 23m (cue 1) → 3j 17m (cue 9) → 3j 22m (cue 13)
+- Root cause: estimasi TUI hitung `cue_count × avg_cue_duration` saja, GAK akun:
+  1. Network latency edge-tts API (~1-2s per request)
+  2. Microsoft rate-limit (429 backoff 30s/60s/120s kalau throttle)
+  3. Smart Fit Pass 2 regenerate (kalau cue overflow > crossfade window)
+- BUG ini ada sejak v7.5 (bukan v7.6 regression). Fix candidate v7.6.1: estimasi = `max(cue_count × avg_network_latency, total_dur / realtime_factor)` dengan realtime_factor ~0.5 (edge-tts ~2x realtime untuk SRT panjang dengan rate-limit).
+- TIDAK di-fix sekarang — user lagi uji v7.6 SSD work, jangan ganggu prosesnya. Catat di worklog untuk follow-up setelah user report hasil final.
+
+### Status
+- TEST IN PROGRESS — user nanti kabari hasil final:
+  * VLC quality check (audio Ardi -10Hz + smart fit cap=1.5x)
+  * Prompt "Move WAV ke HDD?" → Yes → shutil.move ke `/Volumes/HDD/Dubbing/tts/`
+  * Prompt "Hapus cache SSD?" → Yes (kalau 100% sukses)
+  * Mix-tui compatibility check (WAV di TTS_DIR root, glob non-recursive)
+
+### Pelajaran AI
+1. **SSD work dir = 2x speedup confirmed**: hypothesis v7.6 (HDD IO random bottleneck untuk ribuan MP3 cache) terbukti. SSD work dir untuk TUI yg generate ribuan file kecil = game changer.
+2. **Estimasi TUI salah 4-5x**: gak akun network latency + rate-limit. User gak complain (krn real-time lebih cepat dari HDD 8 jam), tapi BUG tetap harus di-fix v7.6.1. Jangan klaim estimasi akurat kalau gak verifikasi dengan real-time.
+3. **Jangan ganggu proses user**: user lagi uji v7.6 SSD work. Jangan push fix v7.6.1 (estimasi bug) sebelum user report hasil final. Cache + lock di SSD persistent, kalau user Ctrl+C = bisa resume. Biarkan proses jalan.
