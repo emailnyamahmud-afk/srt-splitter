@@ -1,5 +1,34 @@
 #!/usr/bin/env python3
-"""supertonic-tts-tui.py v0.2 — TTS LOKAL via Supertone Supertonic 3 (TUI #20)
+"""supertonic-tts-tui.py v0.3 — TTS LOKAL via Supertone Supertonic 3 (TUI #20)
+
+v0.3 update (30 Nov 2026) — Smart Fit adopt edge-tts v7.6 pattern + hapus TRUNCATE:
+  USER REQUEST: "ada banyak masalah, saya mau adopsi model edge-tts untuk diterapkan di
+  supertonic-tts-tui.py. untuk suara dari supertonic = sudah ok = 10 pilihan (5 cowok, 5 cewek).
+  yg jadi masalah = algoritma = saya mau pake mode 1.5 di edge-tts dan diterapkan di supertonic.
+  apa yg salah? = masih banyak cue yg terpotong. jangan over engineer, adopsi saja edge tts
+  yg sudah terbukti jalan di mode 1.5."
+
+  ROOT CAUSE (2 bug):
+  1. smart_fit_cue pakai threshold "fits_in_crossfade" (omnivoice v0.7 pattern):
+     regenerate HANYA kalau overflow > crossfade window (150ms). Cue dengan need 1.0-1.15
+     (overflow kecil) pakai natural, gak regenerate → audio overflow ke cue next.
+  2. Loop _run_generate + main_srt TRUNCATE brutal: kalau audio overflow > 150ms window,
+     final_audio dipotong ke max_end = next_start + crossfade_samples. Ini POTONG audio →
+     user dengar "cue terpotong".
+
+  FIX (adopt edge-tts v7.6 exact, jangan over engineer):
+  1. smart_fit_cue: hapus threshold "fits_in_crossfade". Ganti `if need <= 1.0: return natural`
+     (mirror edge-tts). Regenerate SETIAP kali need > 1.0 dengan speed = min(need, cap).
+  2. _run_generate loop + main_srt loop: hapus TRUNCATE block (2 lokasi identical).
+     Ganti fade_out_end saja (mirror edge-tts). mix_into_buffer handle crossfade 150ms,
+     audio overflow di-crossfade bukan dipotong brutal.
+
+  Hasil: cue gak terpotong lagi. Audio muat di cue slot (need <= cap 1.5) atau di-crossfade
+  dengan cue next (need > cap 1.5, edge-case). Cap 1.5 = speedup maksimal 1.5x natural.
+
+v0.2 (sebelumnya) — SRT Pro mode multi-voice auto-gender via inaSpeechSegmenter:
+  - 3 Mode: SRT Standar (single voice), SRT Pro (multi-voice auto-gender), Narration
+  - Pro: baca WAV original → deteksi gender per segment → map cue ke voice pria/wanita
 
 Subtitlekit.com pakai model ini (tts-supertonic) untuk Bahasa Indonesia.
 Flow-matching latent TTS, ONNX, ~99M params, 10 voice builtin (M1-M5/F1-F5).
@@ -129,7 +158,7 @@ if _MISSING_DEPS:
 # ============================================================
 # Constants
 # ============================================================
-VERSION = 'v0.1'
+VERSION = 'v0.3'
 
 OUTPUT_SAMPLE_RATE = 24000   # SRT mode: mix-tui compat (resample dari supertonic native)
 OUTPUT_CHANNELS = 1
@@ -499,11 +528,19 @@ def compute_cache_key(text, voice_name, speed, lang, steps):
 
 def smart_fit_cue(text, cue_dur, voice_name, cap, lang, steps, cache_dir,
                   cache_key, prefix, cue_idx, native_sr):
-    """Smart fit: Pass 1 natural, kalau overflow > crossfade → Pass 2 speedup.
+    """Smart fit: Pass 1 natural, kalau need > 1.0 → Pass 2 speedup.
 
-    Mirror omnivoice-tts-tui v0.7 threshold: regenerate HANYA kalau overflow
-    melebihi crossfade window (150ms). need 1.0-1.15 (overflow kecil) → pakai
-    natural, skip Pass 2. Cuts ~40-60% API calls.
+    v0.3 (30 Nov 2026): adopt edge-tts v7.6 pattern (terbukti jalan mode 1.5).
+    Hapus threshold "fits_in_crossfade" (omnivoice v0.7 pattern) — bikin cue
+    terpotong karena natural overflow ke cue next, lalu di-TRUNCATE brutal di loop.
+
+    Algoritma (mirror edge-tts v7.6 smart_fit_cue):
+    1. Generate natural (speed=1.0)
+    2. Trim silence (asymmetric)
+    3. need = naturalDur / cueDur
+    4. Kalau need <= 1.0 → pakai natural (muat di cue slot)
+    5. Kalau need > 1.0 → regenerate dengan speed = min(need, cap)
+    6. Peak normalize
     """
     natural_npy = os.path.join(cache_dir, f'{prefix}-cue-{cue_idx:04d}-{cache_key}.npy')
     if not (os.path.isfile(natural_npy) and os.path.getsize(natural_npy) > 0):
@@ -517,25 +554,15 @@ def smart_fit_cue(text, cue_dur, voice_name, cap, lang, steps, cache_dir,
     natural_dur = len(natural_audio) / OUTPUT_SAMPLE_RATE
     need = natural_dur / max(0.001, cue_dur)
 
-    # Threshold: regenerate hanya kalau overflow > crossfade window
-    cue_samples = int(cue_dur * OUTPUT_SAMPLE_RATE)
-    crossfade_samples = int(OUTPUT_SAMPLE_RATE * CROSSFADE_MS / 1000)
-    overflow_samples = len(natural_audio) - cue_samples
-    fits_in_crossfade = overflow_samples <= crossfade_samples
-
     if SMART_FIT_DEBUG:
-        if overflow_samples <= 0:
-            status = 'FIT'
-        elif fits_in_crossfade:
-            status = f'OVERFLOW+xfade need={need:.2f} (no regen)'
-        else:
-            status = f'OVERFLOW need={need:.2f} (regen)'
+        status = 'FIT' if need <= 1.0 else f'OVERFLOW need={need:.2f} (regen speed={min(need, cap):.2f})'
         print(f'  [cue {cue_idx}] dur={cue_dur:.2f}s nat={natural_dur:.2f}s {status}')
 
-    if fits_in_crossfade:
+    if need <= 1.0:
+        # Natural muat di cue slot — pakai natural (mirror edge-tts v7.6)
         return peak_normalize(natural_audio)
 
-    # Pass 2: speedup
+    # Pass 2: speedup kalau need > 1.0 (mirror edge-tts v7.6, gak ada threshold crossfade)
     speed = format_speed(need, cap)
     if SMART_FIT_DEBUG:
         print(f'  [cue {cue_idx}] Pass 2: need={need:.2f} cap={cap} speed={speed:.2f}')
@@ -807,19 +834,15 @@ def _run_generate(entries, cue_voices, output_dir, prefix, language, smart_fit, 
 
             this_audio_end = position + len(final_audio)
 
+            # v0.3: hapus TRUNCATE brutal (adopt edge-tts v7.6 pattern).
+            # Edge-tts v7.6 gak TRUNCATE audio overflow — cuma set fade_out_end,
+            # mix_into_buffer handle crossfade 150ms dengan cue next.
+            # TRUNCATE bikin cue terpotong (user complaint "masih banyak cue terpotong").
             fade_out_end = None
             if next_entry:
                 next_start_samples = int(next_entry['start'] * OUTPUT_SAMPLE_RATE)
                 if this_audio_end > next_start_samples:
                     fade_out_end = next_start_samples
-                    max_end = next_start_samples + crossfade_samples
-                    if this_audio_end > max_end:
-                        cut_idx = max_end - position
-                        if 0 < cut_idx < len(final_audio):
-                            final_audio = final_audio[:cut_idx]
-                            this_audio_end = position + len(final_audio)
-                            if SMART_FIT_DEBUG:
-                                print(f'  [cue {cue_idx}] TRUNCATE overflow to {crossfade_samples/OUTPUT_SAMPLE_RATE:.3f}s window')
 
             mix_into_buffer(all_audio, final_audio, position,
                             fade_out_end=fade_out_end, fade_in_start=fade_in_start, fade_len=fade_len)
@@ -1296,19 +1319,15 @@ def main_srt():
 
             this_audio_end = position + len(final_audio)
 
+            # v0.3: hapus TRUNCATE brutal (adopt edge-tts v7.6 pattern).
+            # Edge-tts v7.6 gak TRUNCATE audio overflow — cuma set fade_out_end,
+            # mix_into_buffer handle crossfade 150ms dengan cue next.
+            # TRUNCATE bikin cue terpotong (user complaint "masih banyak cue terpotong").
             fade_out_end = None
             if next_entry:
                 next_start_samples = int(next_entry['start'] * OUTPUT_SAMPLE_RATE)
                 if this_audio_end > next_start_samples:
                     fade_out_end = next_start_samples
-                    max_end = next_start_samples + crossfade_samples
-                    if this_audio_end > max_end:
-                        cut_idx = max_end - position
-                        if 0 < cut_idx < len(final_audio):
-                            final_audio = final_audio[:cut_idx]
-                            this_audio_end = position + len(final_audio)
-                            if SMART_FIT_DEBUG:
-                                print(f'  [cue {cue_idx}] TRUNCATE overflow to {crossfade_samples/OUTPUT_SAMPLE_RATE:.3f}s window')
 
             mix_into_buffer(all_audio, final_audio, position,
                             fade_out_end=fade_out_end, fade_in_start=fade_in_start, fade_len=fade_len)

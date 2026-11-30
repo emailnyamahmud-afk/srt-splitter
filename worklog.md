@@ -8002,3 +8002,94 @@ User jalankan edge-tts-tui v7.6 di Mac (PID 50303) untuk uji SSD work dir. Test 
 1. **SSD work dir = 2x speedup confirmed**: hypothesis v7.6 (HDD IO random bottleneck untuk ribuan MP3 cache) terbukti. SSD work dir untuk TUI yg generate ribuan file kecil = game changer.
 2. **Estimasi TUI salah 4-5x**: gak akun network latency + rate-limit. User gak complain (krn real-time lebih cepat dari HDD 8 jam), tapi BUG tetap harus di-fix v7.6.1. Jangan klaim estimasi akurat kalau gak verifikasi dengan real-time.
 3. **Jangan ganggu proses user**: user lagi uji v7.6 SSD work. Jangan push fix v7.6.1 (estimasi bug) sebelum user report hasil final. Cache + lock di SSD persistent, kalau user Ctrl+C = bisa resume. Biarkan proses jalan.
+
+---
+
+## 30 Nov 2026 (sore) — supertonic-tts-tui v0.3: Smart Fit adopt edge-tts v7.6 + hapus TRUNCATE
+
+### Konteks
+User request: "ada banyak masalah, saya mau adopsi model edge-tts untuk diterapkan di supertonic-tts-tui.py. untuk suara dari supertonic = sudah ok = 10 pilihan (5 cowok, 5 cewek). yg jadi masalah = algoritma = saya mau pake mode 1.5 di edge-tts dan diterapkan di supertonic. apa yg salah dengan supertonic? = masih banyak cue yg terpotong. jangan over engineer supertonic, adopsi saja edge tts yg sudah terbukti jalan di mode 1.5. kerjakan, perbaiki supertonic-tts-tui.py."
+
+### Diagnosa (bandingkan smart_fit_cue supertonic v0.2 vs edge-tts v7.6)
+
+**Edge-tts v7.6 smart_fit_cue (TERBUKTI jalan, mode 1.5 cap)**:
+1. Generate natural (rate +0%)
+2. Trim silence
+3. need = naturalDur / cueDur
+4. Kalau need <= 1.0 → pakai natural (muat di cue slot)
+5. Kalau need > 1.0 → regenerate dengan rate = min(need, cap)
+6. Peak normalize
+7. Loop mix inline: fade_out_end di-set kalau overflow ke cue next. **GAK ADA TRUNCATE**. mix_into_buffer handle crossfade 150ms.
+
+**Supertonic v0.2 smart_fit_cue (BERMASALAH — cue terpotong)**:
+1. Generate natural (speed=1.0)
+2. Trim silence
+3. need = naturalDur / cueDur
+4. **Threshold "fits_in_crossfade" (omnivoice v0.7 pattern)**: regenerate HANYA kalau overflow > crossfade window (150ms). Cue dengan need 1.0-1.15 (overflow kecil 50-150ms) pakai natural, gak regenerate → audio overflow ke cue next.
+5. Loop mix inline (_run_generate + main_srt): **TRUNCATE brutal** — kalau audio overflow > 150ms window, `final_audio = final_audio[:cut_idx]` (potong ke max_end = next_start + crossfade_samples). Ini POTONG audio → user dengar "cue terpotong".
+
+### Root cause (2 bug)
+1. **Threshold "fits_in_crossfade"** terlalu permisif. Cue need 1.05-1.15 pakai natural meskipun overflow. Audio numpuk ke cue next.
+2. **TRUNCATE brutal** di 2 loop (_run_generate line 815-822 + main_srt line 1304-1311, identical). Audio overflow di-POTONG ke 150ms window, bukan di-crossfade. User dengar audio terpotong.
+
+### Fix v0.3 (adopt edge-tts v7.6 exact, jangan over engineer)
+
+**Fix 1: smart_fit_cue (line 500-553)** — hapus threshold "fits_in_crossfade", adopt edge-tts pattern:
+```python
+# SEBELUM (v0.2, omnivoice pattern):
+cue_samples = int(cue_dur * OUTPUT_SAMPLE_RATE)
+crossfade_samples = int(OUTPUT_SAMPLE_RATE * CROSSFADE_MS / 1000)
+overflow_samples = len(natural_audio) - cue_samples
+fits_in_crossfade = overflow_samples <= crossfade_samples
+if fits_in_crossfade:
+    return peak_normalize(natural_audio)  # ← gak regenerate, overflow ke cue next
+# Pass 2 hanya kalau overflow > 150ms
+
+# SESUDAH (v0.3, edge-tts v7.6 pattern):
+if need <= 1.0:
+    return peak_normalize(natural_audio)  # ← muat di cue slot
+# Pass 2: regenerate SETIAP kali need > 1.0
+speed = format_speed(need, cap)  # min(need, cap)
+```
+
+**Fix 2: _run_generate loop + main_srt loop (2 lokasi identical)** — hapus TRUNCATE brutal:
+```python
+# SEBELUM (v0.2, TRUNCATE):
+fade_out_end = next_start_samples
+max_end = next_start_samples + crossfade_samples
+if this_audio_end > max_end:
+    cut_idx = max_end - position
+    if 0 < cut_idx < len(final_audio):
+        final_audio = final_audio[:cut_idx]  # ← POTONG audio, user dengar terpotong
+        this_audio_end = position + len(final_audio)
+
+# SESUDAH (v0.3, mirror edge-tts v7.6):
+fade_out_end = None
+if next_entry:
+    next_start_samples = int(next_entry['start'] * OUTPUT_SAMPLE_RATE)
+    if this_audio_end > next_start_samples:
+        fade_out_end = next_start_samples
+# GAK ADA TRUNCATE — mix_into_buffer handle fade_out + crossfade 150ms
+```
+
+### Hasil expected
+- Cue gak terpotong lagi. Audio muat di cue slot (need <= cap 1.5) atau di-crossfade 150ms dengan cue next (need > cap 1.5, edge-case).
+- Cap 1.5 = speedup maksimal 1.5x natural. Cue dengan need 1.3 → regenerate speed=1.3, audio muat. Cue dengan need 1.8 → regenerate speed=1.5 (cap), audio masih overflow 0.3x → di-crossfade dengan cue next.
+- Cache NPY persistent di output_dir/.supertonic-cache/ untuk resume (sama dengan v0.2).
+
+### Update (2 code + 3 docs)
+1. supertonic-tts-tui.py: v0.2 → v0.3 (+19 lines net, 1591 → 1610)
+   - Header docstring: tambah v0.3 changelog block (root cause + fix)
+   - VERSION v0.1 → v0.3 (fix inconsistency: header bilang v0.2 tapi VERSION constant v0.1)
+   - smart_fit_cue: hapus threshold fits_in_crossfade, adopt edge-tts pattern
+   - _run_generate loop + main_srt loop: hapus TRUNCATE (2 lokasi, replace_all=true)
+2. AGENTS.md: tabel TUI #20 v0.2→v0.3, Smart Fit block update ke edge-tts pattern, Status section v0.2→v0.3 + fix note
+3. scripts/README.md: tabel TUI #20 v0.2→v0.3
+4. worklog.md: entry ini
+
+### Pelajaran AI
+1. **Over-engineer = sumber bug**: supertonic v0.2 pakai threshold "fits_in_crossfade" (omnivoice v0.7 pattern) + TRUNCATE brutal. Edge-tts v7.6 (yg lebih simple: need<=1.0 → natural, else regenerate + fade_out tanpa TRUNCATE) justru lebih robust. User instruction "jangan over engineer, adopsi saja edge tts" = correct diagnosis.
+2. **TRUNCATE audio = POTONG suara**: kalau audio overflow di-potong ke window, user dengar kata terakhir cue hilang/terpotong. Crossfade (fade_out + fade_in additive) = solusi yg preserve audio (overlap region di-fade, bukan dipotong).
+3. **Threshold permisif = akumulasi overflow**: cue need 1.05-1.15 dipakai natural (gak regenerate). Audio overflow ke cue next. Cue next juga overflow → numpuk. Setelah ribuan cue, buffer penuh + audio ketumpuk. Regenerate SETIAP kali need > 1.0 (edge-tts pattern) =每个 cue muat di slot sendiri.
+4. **Mirror pattern yg terbukti jalan**: edge-tts v7.6 sudah user VLC confirmed mode 1.5 jalan. Adopt exact (jangan modifikasi) = pasti jalan. Supertonic v0.2 coba "optimize" dengan threshold + TRUNCATE = justru bikin bug.
+5. **VERSION inconsistency**: header docstring bilang v0.2 tapi VERSION constant v0.1. Bug lama, fix sekalian ke v0.3.
