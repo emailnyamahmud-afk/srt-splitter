@@ -8182,3 +8182,98 @@ Bedanya v0.4 vs v0.2 (yg gagal): v0.4 regenerate dulu via smart_fit (speed=min(n
 3. **Banner hardcode = amnesia bug**: print_banner hardcode "v0.1" padahal VERSION v0.3. User lihat banner v0.1, bingung. Fix: pakai {VERSION} f-string supaya auto-update. Bug lama (sejak v0.1), gak ketemu sampai user test v0.3.
 4. **Cap default engine-specific**: edge-tts cap 1.5 cukup (Azure efficient). Supertonic cap 2.0 (flow-matching butuh lebih agresif). Jangan asumsi cap 1.5 universal — tune per engine berdasarkan natural audio characteristics.
 5. **User test = ground truth**: AI bisa diagnose dengan baca code + compare, tapi cuma user test yg konfirmasi hasil aktual. v0.3 "lebih baik dari sebelumnya" = TRUNCATE removal works. "Tapi masih terpotong" = ada masalah lain. Iterasi v0.4 = fix targeted berdasarkan feedback spesifik ("kebanyakan potong di akhir").
+
+---
+
+## 30 Nov 2026 (malam banget) — supertonic-tts-tui v0.5: SRT mode = speed=cap untuk SEMUA cue, DILARANG natural
+
+### Konteks
+User complaint v0.3/v0.4 (setelah baca penjelasan AI soal "natural"):
+"apa maksudnya natural? user sudah JELAS MILIH 1.5, kenapa naturak? code tidak menghormati pilihan user di 1.5"
+"AI TIDAK MENGHORMATI PILIHAN USER, USER MAU PAKE 1.5 TITIK, DILARANG KERAS NATURAL.
+di supertonic mode srt = tidak ada natural, natural hanya mode non-srt."
+
+### Root cause AI salah (v0.3/v0.4)
+- v0.3/v0.4 adopt edge-tts v7.6 pattern: Pass 1 natural (speed=1.0), kalau need>1.0
+  regenerate speed=min(need, cap). Cap = speed MAKSIMAL.
+- User pilih cap=1.5 = speed WAJIB untuk semua cue, BUKAN speed maksimal.
+- Code pakai natural (speed=1.0) untuk cue need<=1.0 = MELANGGAR pilihan user.
+- Edge-tts pattern TIDAK cocok untuk Supertonic SRT mode — user mau simple: speed=cap titik.
+
+### Fix v0.5 (SRT mode = speed=cap untuk SEMUA cue)
+
+**Fix 1: smart_fit_cue** — hapus Pass 1 natural + need check. Generate LANGSUNG speed=cap:
+```python
+# SEBELUM v0.4 (edge-tts pattern, SALAH):
+natural_audio = generate(speed=1.0)  # Pass 1 natural
+need = naturalDur / cueDur
+if need <= 1.0:
+    return peak_normalize(natural_audio)  # ← MELANGGAR user pilih 1.5
+speed = min(need, cap)  # Pass 2 speedup
+return generate(speed=speed)
+
+# SESUDAH v0.5 (speed=cap untuk SEMUA cue):
+speed = cap  # user choice, default 1.5. TITIK. Gak ada natural.
+audio = generate(speed=speed)  # langsung speed=cap
+return peak_normalize(trim(audio))
+```
+
+**Fix 2: Cap default revert 2.0x → 1.5x** (2 lokasi: main_srt + main_srt_pro):
+User explicit mau 1.5. v0.4 ubah ke 2.0 = salah (AI over-tune tanpa instruction user).
+
+**Fix 3: Update label** (2 lokasi):
+- SEBELUM: "Smart Fit cap (max speed):" — cap = speed MAKSIMAL (salah)
+- SESUDAH: "Smart Fit speed (SRT mode — speed WAJIB untuk semua cue, no natural):"
+- Plus choice labels: "1.5x (recommended — speed WAJIB untuk semua cue SRT, no natural)"
+
+**Fix 4: Natural HANYA Narasi mode** (main_narration) — BUKAN SRT mode.
+SRT mode (main_srt + main_srt_pro) = speed=cap untuk SEMUA cue.
+
+### Alur v0.5 (SRT mode, simple)
+```
+1. smart_fit_cue: generate speed=cap (user choice, default 1.5) → trim (-20dB tail) → peak normalize
+2. Loop mix inline: this_audio_end = position + len(audio)
+3. Kalau overflow cue next (this_audio_end > next_start):
+   - fade_out dari next_start ke next_start+150ms
+   - TRUNCATE sisa overflow ke 150ms crossfade window (v0.4 pattern)
+4. mix_into_buffer: crossfade 150ms dengan cue next
+```
+
+### Trade-off (user explicit terima)
+- Cue need<1.0 (naturalDur<cueDur) → speed=1.5 bikin audio lebih cepat → gap di akhir cue
+  (audio kelar lebih awal, sunyi di akhir cue slot).
+- User explicit: "DILARANG NATURAL" — lebih baik gap daripada terpotong/natural.
+- Cue need>1.0 (naturalDur>cueDur) → speed=1.5 reduce durasi. Kalau masih overflow
+  (need>1.5) → TRUNCATE ke 150ms crossfade window (text terpotong hanya jika text
+  lebih panjang dari cue slot, unavoidable).
+
+### Cache compatibility
+- v0.5 cache key = speed=cap (1 key per cue).
+- v0.4 cache key = speed=1.0 (natural) + speed=min(need,cap) (smart) — 2 key per cue.
+- Cache v0.4 TIDAK kompatibel dengan v0.5. User clear cache atau auto-generate baru
+  (cache_key berbeda → cache miss → generate baru speed=cap).
+
+### Update (1 code + 3 docs)
+- supertonic-tts-tui.py: v0.4 → v0.5
+  * Header docstring: tambah v0.5 changelog block (root cause AI salah + fix)
+  * VERSION v0.4 → v0.5
+  * smart_fit_cue: hapus Pass 1 natural + need check, generate langsung speed=cap
+  * Cap default 2.0x → 1.5x (2 lokasi: main_srt + main_srt_pro)
+  * Label: "Smart Fit cap (max speed)" → "Smart Fit speed (SRT mode — speed WAJIB)"
+- AGENTS.md: tabel TUI #20, Smart Fit block, Status section v0.4→v0.5 + user complaint + fix note
+- scripts/README.md: tabel TUI #20 v0.4→v0.5
+- worklog.md: entry ini
+
+### Pelajaran AI (CRITICAL)
+1. **HORMATI pilihan user TITIK**: user pilih cap=1.5 = speed WAJIB 1.5 untuk semua cue.
+   BUKAN speed maksimal. Jangan interpretasi "cap" sebagai "max" kalau user explicit mau
+   speed fix. AI salah asumsi edge-tts pattern (cap=max) cocok untuk Supertonic.
+2. **Jangan over-tune tanpa instruction**: v0.4 AI ubah cap default 1.5→2.0 tanpa user
+   minta. AI pikir "Supertonic butuh cap 2.0". User explicit mau 1.5. Revert.
+3. **"Natural" = speed=1.0 = TIDAK boleh di SRT mode** (user explicit). Natural hanya
+   Narasi mode. SRT mode = speed=cap untuk semua cue, titik.
+4. **Edge-tts pattern TIDAK universal**: edge-tts smart_fit (need<=1.0 → natural) cocok
+   untuk edge-tts (user pilih cap=max). Tapi Supertonic user mau speed=cap WAJIB.
+   Jangan blind-copy pattern antar TUI kalau user behavior beda.
+5. **User test = ground truth**: AI bisa explain "natural = speed=1.0, cap=max" dengan
+   logika, tapi user explicit "DILARANG NATURAL" = implement apa user mau, bukan debat.

@@ -1,5 +1,33 @@
 #!/usr/bin/env python3
-"""supertonic-tts-tui.py v0.4 — TTS LOKAL via Supertone Supertonic 3 (TUI #20)
+"""supertonic-tts-tui.py v0.5 — TTS LOKAL via Supertone Supertonic 3 (TUI #20)
+
+v0.5 update (30 Nov 2026 malam) — SRT mode: speed=cap untuk SEMUA cue, DILARANG natural:
+  USER EXPLICIT: "AI TIDAK MENGHORMATI PILIHAN USER, USER MAU PAKE 1.5 TITIK, DILARANG
+  KERAS NATURAL. di supertonic mode srt = tidak ada natural, natural hanya mode non-srt."
+
+  ROOT CAUSE v0.3/v0.4 (AI salah):
+  - v0.3/v0.4 adopt edge-tts pattern: Pass 1 natural (speed=1.0), kalau need>1.0
+    regenerate speed=min(need, cap). Cap = speed MAKSIMAL.
+  - User pilih cap=1.5 = speed WAJIB untuk semua cue, BUKAN speed maksimal.
+  - Code pakai natural (speed=1.0) untuk cue need<=1.0 = MELANGGAR pilihan user.
+  - Edge-tts pattern TIDAK cocok untuk Supertonic SRT mode (user mau simple: speed=cap titik).
+
+  FIX v0.5 (SRT mode = speed=cap untuk SEMUA cue):
+  1. smart_fit_cue: hapus Pass 1 natural + need check. Generate LANGSUNG dengan
+     speed=cap (user choice, default 1.5). Gak ada natural di SRT mode.
+  2. Cap default revert 2.0x → 1.5x (user explicit mau 1.5).
+  3. Update label: "Smart Fit speed (SRT mode — speed WAJIB untuk semua cue, no natural)"
+     Bukan "Smart Fit cap (max speed)" — cap = speed WAJIB bukan MAX.
+  4. Natural (speed=1.0) HANYA di Narasi mode (main_narration), BUKAN SRT mode.
+
+  Trade-off (user explicit terima): cue dengan naturalDur < cueDur (need<1.0) akan jadi
+  gap (audio kelar lebih awal, sunyi di akhir cue). Lebih baik gap daripada terpotong
+  atau natural. Loop mix inline tetap TRUNCATE overflow ke crossfade window (v0.4 pattern)
+  untuk cue need>1.0 (speed=1.5 masih overflow).
+
+  Cache: v0.5 cache key = speed=cap (1 key per cue). v0.4 cache key = speed=1.0 (natural)
+  + speed=min(need,cap) (smart). Cache v0.4 TIDAK kompatibel — user perlu clear cache
+  atau generate akan buat cache baru speed=cap.
 
 v0.4 update (30 Nov 2026) — Fix cue terpotong di akhir (user test v0.3 still complaint):
   USER TEST v0.3 (tes-jinfeng.srt, 92 cue, M1 voice, cap=1.5x): "sudah lebih baik dari
@@ -190,7 +218,7 @@ if _MISSING_DEPS:
 # ============================================================
 # Constants
 # ============================================================
-VERSION = 'v0.4'
+VERSION = 'v0.5'
 
 OUTPUT_SAMPLE_RATE = 24000   # SRT mode: mix-tui compat (resample dari supertonic native)
 OUTPUT_CHANNELS = 1
@@ -560,56 +588,42 @@ def compute_cache_key(text, voice_name, speed, lang, steps):
 
 def smart_fit_cue(text, cue_dur, voice_name, cap, lang, steps, cache_dir,
                   cache_key, prefix, cue_idx, native_sr):
-    """Smart fit: Pass 1 natural, kalau need > 1.0 → Pass 2 speedup.
+    """v0.5: SRT mode = generate LANGSUNG dengan speed=cap untuk SEMUA cue.
 
-    v0.3 (30 Nov 2026): adopt edge-tts v7.6 pattern (terbukti jalan mode 1.5).
-    Hapus threshold "fits_in_crossfade" (omnivoice v0.7 pattern) — bikin cue
-    terpotong karena natural overflow ke cue next, lalu di-TRUNCATE brutal di loop.
+    USER EXPLICIT (30 Nov 2026): "AI TIDAK MENGHORMATI PILIHAN USER, USER MAU PAKE
+    1.5 TITIK, DILARANG KERAS NATURAL. di supertonic mode srt = tidak ada natural,
+    natural hanya mode non-srt."
 
-    Algoritma (mirror edge-tts v7.6 smart_fit_cue):
-    1. Generate natural (speed=1.0)
-    2. Trim silence (asymmetric)
-    3. need = naturalDur / cueDur
-    4. Kalau need <= 1.0 → pakai natural (muat di cue slot)
-    5. Kalau need > 1.0 → regenerate dengan speed = min(need, cap)
-    6. Peak normalize
+    v0.3/v0.4 pakai edge-tts pattern (Pass 1 natural speed=1.0, kalau need>1.0
+    regenerate speed=min(need, cap)) — SALAH. User pilih cap=1.5 = speed WAJIB
+    untuk semua cue SRT, bukan speed MAKSIMAL. Gak ada need check, gak ada natural.
+
+    Algoritma v0.5 (SRT mode, simple):
+    1. Generate dengan speed=cap (user choice, default 1.5)
+    2. Trim silence (asymmetric, -20dB tail)
+    3. Peak normalize
+    4. Loop mix inline: kalau overflow cue slot → TRUNCATE ke crossfade window
+
+    Natural (speed=1.0) HANYA di Narasi mode (main_narration), BUKAN SRT mode.
+
+    Catatan trade-off: cue dengan naturalDur < cueDur (need<1.0) akan jadi gap
+    (audio kelar lebih awal, sunyi di akhir cue). User explicit terima ini —
+    lebih baik gap daripada terpotong atau natural.
     """
-    natural_npy = os.path.join(cache_dir, f'{prefix}-cue-{cue_idx:04d}-{cache_key}.npy')
-    if not (os.path.isfile(natural_npy) and os.path.getsize(natural_npy) > 0):
-        audio = generate_cue_audio(text, voice_name, speed=1.0, lang=lang, steps=steps,
-                                   target_sr=OUTPUT_SAMPLE_RATE, native_sr=native_sr)
-        if len(audio) == 0:
-            return np.zeros(0, dtype=np.float32)
-        np.save(natural_npy, audio)
-    natural_audio = np.load(natural_npy)
-    natural_audio = trim_silence_asymmetric(natural_audio, OUTPUT_SAMPLE_RATE)
-    natural_dur = len(natural_audio) / OUTPUT_SAMPLE_RATE
-    need = natural_dur / max(0.001, cue_dur)
-
+    speed = cap  # user choice, default 1.5. TITIK. Gak ada natural.
     if SMART_FIT_DEBUG:
-        status = 'FIT' if need <= 1.0 else f'OVERFLOW need={need:.2f} (regen speed={min(need, cap):.2f})'
-        print(f'  [cue {cue_idx}] dur={cue_dur:.2f}s nat={natural_dur:.2f}s {status}')
-
-    if need <= 1.0:
-        # Natural muat di cue slot — pakai natural (mirror edge-tts v7.6)
-        return peak_normalize(natural_audio)
-
-    # Pass 2: speedup kalau need > 1.0 (mirror edge-tts v7.6, gak ada threshold crossfade)
-    speed = format_speed(need, cap)
-    if SMART_FIT_DEBUG:
-        print(f'  [cue {cue_idx}] Pass 2: need={need:.2f} cap={cap} speed={speed:.2f}')
-    smart_key = compute_cache_key(text, voice_name, speed, lang, steps)
-    smart_npy = os.path.join(cache_dir, f'{prefix}-cue-{cue_idx:04d}-{smart_key}.npy')
-    if not (os.path.isfile(smart_npy) and os.path.getsize(smart_npy) > 0):
+        print(f'  [cue {cue_idx}] dur={cue_dur:.2f}s speed={speed:.2f} (cap, no natural)')
+    speed_key = compute_cache_key(text, voice_name, speed, lang, steps)
+    npy_path = os.path.join(cache_dir, f'{prefix}-cue-{cue_idx:04d}-{speed_key}.npy')
+    if not (os.path.isfile(npy_path) and os.path.getsize(npy_path) > 0):
         audio = generate_cue_audio(text, voice_name, speed=speed, lang=lang, steps=steps,
                                    target_sr=OUTPUT_SAMPLE_RATE, native_sr=native_sr)
         if len(audio) == 0:
-            print(f'  ⚠ Pass 2 gagal cue {cue_idx} (speed={speed}), pakai natural')
-            return peak_normalize(natural_audio)
-        np.save(smart_npy, audio)
-    smart_audio = np.load(smart_npy)
-    smart_audio = trim_silence_asymmetric(smart_audio, OUTPUT_SAMPLE_RATE)
-    return peak_normalize(smart_audio)
+            return np.zeros(0, dtype=np.float32)
+        np.save(npy_path, audio)
+    audio = np.load(npy_path)
+    audio = trim_silence_asymmetric(audio, OUTPUT_SAMPLE_RATE)
+    return peak_normalize(audio)
 
 
 # ============================================================
@@ -1040,14 +1054,14 @@ def main_srt_pro():
     # Step 4: Smart Fit cap
     print('▶ Step 4/8: Smart Fit cap')
     cap_choice = questionary.select(
-        'Smart Fit cap (max speed):',
+        'Smart Fit speed (SRT mode — speed WAJIB untuk semua cue, no natural):',
         choices=[
-            '2.0x (recommended Supertonic — fit cue padat, kurangi terpotong)',
-            '1.5x (clean, sedikit lebih natural tapi lebih sering overflow)',
-            '1.25x (paling natural, sering overflow untuk cue padat)',
-            'OFF (no smart fit, natural only)',
+            '1.5x (recommended — speed WAJIB untuk semua cue SRT, no natural)',
+            '2.0x (lebih cepat untuk cue padat)',
+            '1.25x (lebih natural, mungkin overflow)',
+            'OFF (natural only — NOT recommended untuk SRT mode)',
         ],
-        default='2.0x (recommended Supertonic — fit cue padat, kurangi terpotong)',
+        default='1.5x (recommended — speed WAJIB untuk semua cue SRT, no natural)',
     ).ask()
     if 'OFF' in cap_choice:
         smart_fit = False
@@ -1210,14 +1224,14 @@ def main_srt():
     # Step 4: Smart Fit cap
     print('▶ Step 4/6: Smart Fit cap')
     cap_choice = questionary.select(
-        'Smart Fit cap (max speed):',
+        'Smart Fit speed (SRT mode — speed WAJIB untuk semua cue, no natural):',
         choices=[
-            '2.0x (recommended Supertonic — fit cue padat, kurangi terpotong)',
-            '1.5x (clean, sedikit lebih natural tapi lebih sering overflow)',
-            '1.25x (paling natural, sering overflow untuk cue padat)',
-            'OFF (no smart fit, natural only)',
+            '1.5x (recommended — speed WAJIB untuk semua cue SRT, no natural)',
+            '2.0x (lebih cepat untuk cue padat)',
+            '1.25x (lebih natural, mungkin overflow)',
+            'OFF (natural only — NOT recommended untuk SRT mode)',
         ],
-        default='2.0x (recommended Supertonic — fit cue padat, kurangi terpotong)',
+        default='1.5x (recommended — speed WAJIB untuk semua cue SRT, no natural)',
     ).ask()
     if 'OFF' in cap_choice:
         smart_fit = False
