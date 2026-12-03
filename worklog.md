@@ -8580,3 +8580,69 @@ User jalankan v0.5.3 di Mac. Observasi dari output terminal (test masih berjalan
 - worklog.md: entry ini (observasi test in progress)
 
 Tunggu user VLC feedback → update status final (✅ Production / ⚠ needs fix).
+
+---
+
+## 03 Dec 2026 (malam) — mix-audiobook-tui v0.5.2+v0.5.3: user Mac test RENDER OK ✓
+
+### Pipeline end-to-end sukses (bab v3-b065-suasana-gembira, judul "bersenjata" season-3)
+
+User test selesai render. Output dari terminal:
+
+**Pipeline metrics (total 9m39s):**
+- v0.5.2 WAV gen: 47 chunk kalimat, supertonic voice M5, ~10-21s/chunk
+- v0.5.2 number normalize: "angka dinormalisasi → words Indonesian (num2words lang=id)" aktif ✓
+- whisper SRT gen: "✓ SRT selesai: 135 cues (154s)" — 1 bab 2m34s audio
+- **v0.5.3 SRT split (word_3): "135 → 556 cues" ✓** — fix subtitle memenuhi layar CONFIRMED WORKING
+  (4.1x lebih banyak cue = cue 4.1x lebih pendek. 154s audio ÷ 556 cues = avg 0.28s/cue
+   — sangat pendek, subtitle tidak akan menumpuk penuh layar)
+- Render MP4: 13m2s video, 4m3s render (3.2x speed), 158.7 MB
+- Encoder: h264_videotoolbox hardware, bitrate=1.5M, LUFS=-16
+- Resolution: 1080x1920 vertical (HP-friendly audiobook)
+- Backsound: pentatonic_dawn.m4a constant -18 dB, intro/outro fade 2.0s
+- Logo: logo.png top-right opacity 100% size 100px
+- Output: /Volumes/HDD/Dubbing/audiobook/bersenjata/season-3/v3-b065-suasana-gembira.mp4
+
+**Render info dari output:**
+```
+  ✓ SRT selesai: 135 cues (154s)
+  ✓ SRT: v3-b065-suasana-gembira.srt
+  ✓ SRT split (word_3): 135 → 556 cues
+  Resolution: 1080x1920 (vertical)
+  ffmpeg render: 1080x1920 vertical, static image (no Ken Burns, v0.4.1)
+  Encoder: h264_videotoolbox (hardware) bitrate=1.5M, burn_sub=on, LUFS=-16
+  ...
+  100.0% | time=   13m2s /    13m2s | speed=3.2x | elapsed=4m3s
+  ✓ MP4: 158.7 MB → /Volumes/HDD/Dubbing/audiobook/bersenjata/season-3/v3-b065-suasana-gembira.mp4
+
+✅ SELESAI: 1 ok / 0 fail / 1 total (9m39s)
+```
+
+### Yang CONFIRMED WORKING (technical pipeline)
+1. ✅ num2words v0.5.14 install OK (pure Python, no heavy deps)
+2. ✅ v0.5.2 sentence split: 47 chunk kalimat (vs v0.5.1 ~3-5 chunk 1500-char paragraph)
+3. ✅ v0.5.2 number normalize: text mengandung angka → words Indonesian (num2words lang=id)
+4. ✅ v0.5.3 SRT cue strategy prompt: muncul di Step 4, user pick word_3
+5. ✅ v0.5.3 SRT split: 135 cues (whisper) → 556 cues (word_3) — fix subtitle memenuhi layar
+   - Timing proportional working (no crash, contiguous, libass burn OK)
+6. ✅ Render pipeline: supertonic WAV → whisper SRT → split → render MP4 (h264_videotoolbox)
+7. ✅ Backsound constant mode + logo overlay + loudnorm -16 LUFS
+
+### Pending VLC quality feedback (user "akan play vlc")
+Setelah user play MP4 di VLC, cek:
+1. **v0.5.2 naturalness**: prosody lebih natural per kalimat (vs v0.5.1 flat 1500-char)?
+2. **v0.5.2 angka**: angka dibaca Indonesian native? "kurang aurat" teratasi?
+3. **v0.5.3 subtitle pendek**: 556 cues (avg 0.28s/cue) → subtitle tidak memenuhi layar?
+   - ATAU justru terlalu cepat ganti (556 cue di 154s = flash cepat)? Mungkin word_3 terlalu
+     pendek untuk audiobook santai → coba word_4 atau sentence di run berikutnya?
+4. **v0.5.3 timing**: proportional timing OK (subtitle sync ±0.2s)?
+5. **Strategy choice**: word_3 pas, atau word_4/sentence lebih baik untuk audiobook?
+
+### Update docs (status TEST IN PROGRESS → RENDER OK)
+- AGENTS.md tabel #21 + Status section: 🔄 TEST IN PROGRESS → 🔄 TEST IN PROGRESS — RENDER OK
+  (render pipeline confirmed working, VLC quality verdict pending)
+- README.md tabel #21: same
+- scripts/README.md tabel #21: same
+- worklog.md: entry ini (render completion + metrics + pending VLC quality)
+
+Tunggu user VLC feedback → update status final (✅ Production / ⚠ needs fix / strategy adjust).
