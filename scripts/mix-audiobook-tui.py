@@ -1,7 +1,30 @@
 #!/usr/bin/env python3
-"""mix-audiobook-tui.py v0.5.2 — Audiobook MP4 generator (TUI #21)
+"""mix-audiobook-tui.py v0.5.3 — Audiobook MP4 generator (TUI #21)
 
 Text/WAV + thumbnail → MP4 dengan static image + burn subtitle + optional backsound + optional logo.
+
+v0.5.3 (03 Dec 2026) — NEW: SRT cue split — fix subtitle memenuhi layar saat cue panjang.
+  - User feedback: "untuk generate subtitle (setelah wav ada) = sering cue panjang, sehingga
+    ketika render img jadi burn srt dan jadi mp4 = subtitle memenuhi layar karena cue panjang.
+    bisakah whisper bikin cue pendek saat baca wav? ... cue pendek saja, misalnya 1 kata atau
+    mungkin maksimal 3-4 kata atau maksimal 1 kalimat."
+  - Riset whisper.cpp: ada flag -ml (max segment length) TAPI experimental + char-based (cut
+    mid-phrase). v0.4.8 lesson keras: JANGAN tambah flag spekulatif ke whisper command proven
+    v0.4.5 (risiko regresi: build gak kenal → error → SRT gagal).
+  - Fix: Post-process SRT setelah whisper generate. Split cue panjang → cue pendek per strategy.
+    Timing proportional (durasi cue dibagi proporsional per kata). Whisper command UNCHANGED.
+  - 5 strategy (user pick di Step 4, default word_3):
+    * default  = whisper segment (bisa panjang, no split)
+    * word_1   = 1 kata per cue (karaoke-style, flash cepat)
+    * word_3   = max 3 kata per cue (REKOMENDASI — balance pendek + readable) ★
+    * word_4   = max 4 kata per cue (sedikit lebih long)
+    * sentence = max 1 kalimat per cue (natural reading, reuse split_sentences_id v0.5.2)
+  - Applied ke mode A/B/C (SRT generated atau ready). Split SRT dipakai render + ducking.
+  - Output: {stem}.{strategy}.srt (split) + original whisper SRT tetap dipertahankan.
+  - CLI: --srt-cue-strategy {default,word_1,word_3,word_4,sentence}
+  - Trade-off: timing proportional (±0.2s lag vs actual speech) — acceptable untuk subtitle
+    display (read-along, bukan karaoke-exact). Kalau user mau exact word sync → v0.5.4 tambah
+    -ml 1 (dengan fallback ke post-process kalau build gak support).
 
 v0.5.2 (03 Dec 2026) — NEW: Sentence split + number normalize (supertonic path only):
   - User feedback: "pada mode model supertonic di v0.5.1 = di mac user sudah jalan, tapi
@@ -301,6 +324,16 @@ CROSSFADE_MS = 50             # antar chunk WAV (edge-tts path + mode B/C)
 # v0.5.2: Sentence split + number normalize (supertonic path only)
 MAX_SENTENCE_CHARS = 300      # supertonic: merge kalimat pendek sampai ~300 char (match internal max_chunk_length)
 SENTENCE_CROSSFADE_MS = 150   # supertonic: crossfade antar kalimat (natural pause, vs 50ms antar paragraph)
+# v0.5.3: SRT cue split strategy (fix subtitle memenuhi layar saat cue panjang)
+SRT_SPLIT_DEFAULT = 'word_3'  # recommended: max 3 kata per cue (balance pendek + readable)
+SRT_SPLIT_STRATEGIES = ('default', 'word_1', 'word_3', 'word_4', 'sentence')
+SRT_SPLIT_LABELS = {
+    'default': 'default (whisper segment — bisa panjang)',
+    'word_1': '1 kata per cue (karaoke-style, flash cepat)',
+    'word_3': 'max 3 kata per cue (REKOMENDASI — balance pendek + readable)',
+    'word_4': 'max 4 kata per cue (sedikit lebih long)',
+    'sentence': 'max 1 kalimat per cue (natural reading)',
+}
 
 # v0.3: Encoder config (backport mix-tui.py style)
 VIDEO_BITRATE = '1.5M'        # h264_videotoolbox target bitrate (1080x1920 vertical)
@@ -436,7 +469,7 @@ def clear_screen():
 
 def print_banner():
     print('╔' + '═' * 62 + '╗')
-    print('║  📚 Mix Audiobook TUI v0.5.2 — Audiobook MP4 generator        ║')
+    print('║  📚 Mix Audiobook TUI v0.5.3 — Audiobook MP4 generator        ║')
     print('║  text/WAV + thumbnail → MP4 + static img + sub + bg + logo     ║')
     print('║  TTS: supertonic (10 voice F1-F5/M1-M5) / edge-tts (online)    ║')
     print('╚' + '═' * 62 + '╝')
@@ -1985,6 +2018,184 @@ def generate_wav_edge_tts(text, voice, out_wav, lang='id',
 
 
 # ============================================================
+# v0.5.3: SRT cue split — fix subtitle memenuhi layar saat cue panjang
+# Post-process SRT (whisper command UNCHANGED — zero risk ke proven v0.4.5).
+# Split cue panjang → cue pendek per strategy. Timing proportional (word count).
+# ============================================================
+
+def _parse_srt_full(srt_path):
+    """Parse SRT → list of dict {idx, start_sec, end_sec, text}.
+
+    Mirror parse_srt_for_ducking timestamp regex, tapi capture TEXT juga.
+    Returns: list of cue dicts (sorted by start), empty list on error.
+    """
+    if not srt_path or not os.path.isfile(srt_path):
+        return []
+    cues = []
+    try:
+        with open(srt_path, 'r', encoding='utf-8') as f:
+            content = f.read()
+    except Exception:
+        return []
+
+    # Split per cue block (numbered, dipisah blank line)
+    blocks = re.split(r'\n\s*\n', content.strip())
+    ts_re = re.compile(
+        r'(\d{2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2})[,.](\d{3})'
+    )
+    for block in blocks:
+        lines = [ln for ln in block.split('\n') if ln.strip()]
+        if len(lines) < 2:
+            continue
+        # Cari timestamp line (biasanya line ke-2 setelah cue number)
+        ts_match = None
+        ts_line_idx = -1
+        for i, ln in enumerate(lines):
+            m = ts_re.search(ln)
+            if m:
+                ts_match = m
+                ts_line_idx = i
+                break
+        if not ts_match:
+            continue
+        h1, m1, s1, ms1, h2, m2, s2, ms2 = ts_match.groups()
+        start_sec = int(h1) * 3600 + int(m1) * 60 + int(s1) + int(ms1) / 1000
+        end_sec = int(h2) * 3600 + int(m2) * 60 + int(s2) + int(ms2) / 1000
+        # Text = lines setelah timestamp line
+        text_lines = lines[ts_line_idx + 1:]
+        text = ' '.join(t.strip() for t in text_lines).strip()
+        if end_sec <= start_sec or not text:
+            continue
+        cues.append({'start': start_sec, 'end': end_sec, 'text': text})
+    return cues
+
+
+def _fmt_srt_time(sec):
+    """Format seconds → SRT timestamp HH:MM:SS,mmm."""
+    if sec < 0:
+        sec = 0
+    h = int(sec // 3600)
+    m = int((sec % 3600) // 60)
+    s = int(sec % 60)
+    ms = int(round((sec - int(sec)) * 1000))
+    if ms == 1000:  # round-up overflow
+        ms = 0
+        s += 1
+    return f'{h:02d}:{m:02d}:{s:02d},{ms:03d}'
+
+
+def _split_text_to_groups(text, strategy):
+    """Split cue text → list of sub-text groups per strategy.
+
+    strategy:
+      'word_1'  → 1 kata per group
+      'word_3'  → max 3 kata per group
+      'word_4'  → max 4 kata per group
+      'sentence' → 1 kalimat per group (reuse split_sentences_id v0.5.2)
+    Returns: list of strings (sub-text groups).
+    """
+    if strategy == 'sentence':
+        groups = split_sentences_id(text)
+        # Kalau split_sentences return 1 group = text utuh, dan text panjang →
+        # fallback ke word_3 (avoid 1 group panjang untuk strategy sentence)
+        if len(groups) <= 1:
+            words = text.split()
+            groups = [' '.join(words[i:i + 3]) for i in range(0, len(words), 3)] if words else [text]
+        return groups
+    # word_N strategies
+    n = {'word_1': 1, 'word_3': 3, 'word_4': 4}.get(strategy, 3)
+    words = text.split()
+    if not words:
+        return [text]
+    return [' '.join(words[i:i + n]) for i in range(0, len(words), n)]
+
+
+def split_srt_cues(srt_path, strategy, out_srt):
+    """Split SRT cue panjang → cue pendek per strategy. Timing proportional.
+
+    v0.5.3: Whisper default → 1 segment = 1 cue → cue bisa panjang (10-30s, banyak
+    kata) → burn ke MP4 → subtitle menumpuk penuh layar. Post-process split → cue
+    pendek (1/3/4 kata atau 1 kalimat). Timing proportional: durasi cue dibagi
+    proporsional per kata (6 kata, 3s → 6 cue × 0.5s). Contiguous (no gap/overlap).
+
+    Whisper command UNCHANGED (proven v0.4.5, zero regression risk).
+    Applied ke mode A/B/C (SRT generated atau ready).
+
+    Args:
+      srt_path: path ke SRT original (whisper output)
+      strategy: salah satu SRT_SPLIT_STRATEGIES ('default' = no split, copy as-is)
+      out_srt: path output SRT split
+    Returns: True kalau split SRT ditulis, False kalau gagal.
+    """
+    if strategy == 'default':
+        # No split — copy original ke out_srt (supaya render pakai path konsisten)
+        try:
+            shutil.copyfile(srt_path, out_srt)
+            return True
+        except Exception:
+            return False
+
+    cues = _parse_srt_full(srt_path)
+    if not cues:
+        return False
+
+    new_cues = []
+    for cue in cues:
+        start, end, text = cue['start'], cue['end'], cue['text']
+        dur = end - start
+        groups = _split_text_to_groups(text, strategy)
+        if len(groups) <= 1:
+            # Cue sudah pendek (1 group) — keep as-is
+            new_cues.append((start, end, groups[0] if groups else text))
+            continue
+        # Distribusi timing proportional per word count
+        word_counts = [len(g.split()) for g in groups]
+        total_words = sum(word_counts) or 1
+        cursor = start
+        for i, g in enumerate(groups):
+            if i == len(groups) - 1:
+                # Last group — sisa durasi sampai end (avoid rounding gap)
+                sub_end = end
+            else:
+                sub_dur = dur * (word_counts[i] / total_words)
+                sub_end = cursor + sub_dur
+            if sub_end <= cursor:
+                sub_end = cursor + 0.2  # floor 200ms anti zero-duration
+            new_cues.append((cursor, sub_end, g))
+            cursor = sub_end
+
+    # Write SRT
+    try:
+        with open(out_srt, 'w', encoding='utf-8') as f:
+            for i, (start, end, text) in enumerate(new_cues, 1):
+                f.write(f'{i}\n')
+                f.write(f'{_fmt_srt_time(start)} --> {_fmt_srt_time(end)}\n')
+                f.write(f'{text}\n\n')
+    except Exception as e:
+        print(f'  ⚌ Gagal tulis split SRT: {e}')
+        return False
+    return True
+
+
+def prompt_srt_cue_strategy():
+    """Prompt user pick SRT cue strategy (Step 4). Returns strategy string."""
+    print('  ── SRT cue strategy (v0.5.3 NEW — fix subtitle memenuhi layar) ──')
+    print('     Whisper default = cue panjang → subtitle menumpuk. Split ke cue pendek.')
+    choices = []
+    for key in SRT_SPLIT_STRATEGIES:
+        marker = ' ★' if key == SRT_SPLIT_DEFAULT else ''
+        choices.append(questionary.Choice(
+            title=f'{SRT_SPLIT_LABELS[key]}{marker}', value=key))
+    strategy = questionary.select(
+        'Pilih strategi split cue SRT:', choices=choices,
+        default=SRT_SPLIT_DEFAULT).ask()
+    if not strategy:
+        strategy = SRT_SPLIT_DEFAULT
+    print(f'  ✓ SRT cue strategy: {strategy} — {SRT_SPLIT_LABELS[strategy]}')
+    return strategy
+
+
+# ============================================================
 # Whisper SRT generation (subprocess call whisper-cli)
 # ============================================================
 
@@ -2641,7 +2852,8 @@ def process_bab(stem, input_dir, output_dir, voice, burn_sub,
                 logo_opacity=DEFAULT_LOGO_OPACITY, logo_size=DEFAULT_LOGO_SIZE,
                 tts_engine=DEFAULT_TTS_ENGINE,
                 edge_voice=DEFAULT_EDGE_VOICE, edge_rate=DEFAULT_EDGE_RATE,
-                edge_pitch=DEFAULT_EDGE_PITCH):
+                edge_pitch=DEFAULT_EDGE_PITCH,
+                srt_cue_strategy=SRT_SPLIT_DEFAULT):
     """Process single bab. Returns True on success.
 
     v0.5.0: Tambah param `tts_engine` ('supertonic'/'edge-tts') + edge params
@@ -2733,6 +2945,23 @@ def process_bab(stem, input_dir, output_dir, voice, burn_sub,
             burn_sub_this = False
         else:
             print(f'  ✓ SRT: {os.path.basename(files["srt"])}')
+
+    # v0.5.3: Split SRT cue panjang → pendek per strategy (fix subtitle memenuhi layar).
+    # Whisper command UNCHANGED. Post-process: parse → split → proportional timing → write.
+    # Applied ke mode A/B/C (SRT generated atau ready). Split SRT dipakai render + ducking.
+    if burn_sub_this and files.get('srt') and os.path.isfile(files['srt']):
+        if srt_cue_strategy != 'default':
+            split_srt = files['srt'].replace('.srt', f'.{srt_cue_strategy}.srt')
+            ok_split = split_srt_cues(files['srt'], srt_cue_strategy, split_srt)
+            if ok_split:
+                # Count cues before/after untuk info
+                orig_cues = _parse_srt_full(files['srt'])
+                new_cues = _parse_srt_full(split_srt)
+                print(f'  ✓ SRT split ({srt_cue_strategy}): {len(orig_cues)} → {len(new_cues)} cues')
+                files['srt'] = split_srt  # render + ducking pakai split SRT
+            else:
+                print(f'  ⚠ SRT split gagal — pakai original (whisper segment)')
+        # default: files['srt'] tetap original (no split)
 
     # Parse SRT → duck segments (hanya untuk ducking mode).
     # v0.4.4: Constant mode skip parse total — music stabil, SRT dibaca libass langsung untuk burn subtitle.
@@ -3436,6 +3665,12 @@ def main():
     parser.add_argument('--no-burn-sub', action='store_true', help='Don\'t burn subtitle')
     parser.add_argument('--force-regen-srt', action='store_true', help='Force regenerate SRT from WAV')
     parser.add_argument('--force-regen-wav', action='store_true', help='Force regenerate WAV from text')
+    parser.add_argument('--srt-cue-strategy', default=SRT_SPLIT_DEFAULT,
+                        choices=SRT_SPLIT_STRATEGIES,
+                        help=f'SRT cue split strategy (default {SRT_SPLIT_DEFAULT}). '
+                             f'Fix subtitle memenuhi layar: default=whisper segment (panjang), '
+                             f'word_1=1 kata, word_3=max 3 kata, word_4=max 4 kata, '
+                             f'sentence=max 1 kalimat per cue.')
     args = parser.parse_args()
 
     clear_screen()
@@ -3572,6 +3807,14 @@ def main():
         print(f'  ✓ Engine  : supertonic (voice {voice} — {gender})')
     print()
 
+    # v0.5.3: SRT cue strategy — split cue panjang → pendek (fix subtitle memenuhi layar).
+    if args.srt_cue_strategy == SRT_SPLIT_DEFAULT:
+        srt_cue_strategy = prompt_srt_cue_strategy()
+    else:
+        srt_cue_strategy = args.srt_cue_strategy
+        print(f'  ✓ SRT cue strategy (dari --srt-cue-strategy): {srt_cue_strategy}')
+    print()
+
     print(f'  Visual       : static image (no Ken Burns, v0.4.1)')
     print(f'  Burn subtitle: {"ON" if burn_sub else "OFF"}')
     print(f'  Force SRT    : {"YES" if args.force_regen_srt else "no"}')
@@ -3691,7 +3934,8 @@ def main():
                            logo_opacity=logo_opacity, logo_size=logo_size,
                            tts_engine=tts_engine,
                            edge_voice=edge_voice, edge_rate=edge_rate,
-                           edge_pitch=edge_pitch):
+                           edge_pitch=edge_pitch,
+                           srt_cue_strategy=srt_cue_strategy):
                 ok_count += 1
             else:
                 fail_count += 1

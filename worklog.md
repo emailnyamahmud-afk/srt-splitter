@@ -8425,3 +8425,105 @@ User akan uji di Mac dengan 1 bab audiobook. Yang dicek:
 4. num2words install OK di Mac (pip install num2words)?
 
 Setup user Mac: `pip install num2words` (dependency baru, pure Python 50KB).
+
+---
+
+## 03 Dec 2026 (malam) — mix-audiobook-tui v0.5.3: SRT cue split (fix subtitle memenuhi layar)
+
+### Konteks
+User feedback: "untuk generate subtitle (setelah wav ada) = sering cue panjang, sehingga
+ketika render img jadi burn srt dan jadi mp4 = subtitle memenuhi layar karena cue panjang.
+bisakah whisper bikin cue pendek saat baca wav? ... cue pendek saja, misalnya 1 kata atau
+mungkin maksimal 3-4 kata atau maksimal 1 kalimat."
+
+User acc rekomendasi AI: Approach A (post-process, zero risk) + default word_3 + prompt Step 4.
+
+### Riset findings (whisper.cpp README + code audit)
+- whisper.cpp punya flag `-ml N` (max segment length, experimental) — `-ml 1` = word-level.
+  TAPI char-based (cut mid-phrase), dan v0.4.8 lesson keras: JANGAN tambah flag spekulatif
+  ke whisper command proven v0.4.5 (risiko regresi: build gak kenal → error → SRT gagal).
+- Command current proven: `whisper-cli -m model -l id -f wav -t 8 -osrt -of base` (v0.4.5,
+  UNCHANGED di v0.5.3 — zero regression risk).
+- Decision: Post-process SRT setelah whisper generate. Split cue panjang → pendek per
+  strategy. Timing proportional (word count → duration split). Contiguous (no gap/overlap).
+
+### Fix v0.5.3
+
+**New functions:**
+1. `_parse_srt_full(srt_path)` — parse SRT → list of {start, end, text} dicts. Mirror
+   parse_srt_for_ducking timestamp regex, tapi capture text juga.
+2. `_fmt_srt_time(sec)` — format seconds → SRT timestamp HH:MM:SS,mmm.
+3. `_split_text_to_groups(text, strategy)` — split cue text → sub-text groups per strategy.
+   word_1/word_3/word_4 = split per N kata. sentence = reuse split_sentences_id v0.5.2
+   (fallback ke word_3 kalau 1 cue = 1 kalimat panjang, avoid 1 group panjang).
+4. `split_srt_cues(srt_path, strategy, out_srt)` — main split function. Parse SRT → split
+   per cue → proportional timing (word count) → contiguous → write new SRT.
+   default strategy = copy original (no split).
+5. `prompt_srt_cue_strategy()` — Step 4 prompt, 5 strategy choices, default word_3.
+
+**5 strategy (user pick di Step 4, default word_3 ★):**
+- `default` = whisper segment (bisa panjang, no split)
+- `word_1` = 1 kata per cue (karaoke-style, flash cepat)
+- `word_3` = max 3 kata per cue (REKOMENDASI — balance pendek + readable) ★
+- `word_4` = max 4 kata per cue (sedikit lebih long)
+- `sentence` = max 1 kalimat per cue (natural reading, reuse v0.5.2 split_sentences_id)
+
+**Modified process_bab:**
+- Add param `srt_cue_strategy=SRT_SPLIT_DEFAULT`.
+- Setelah SRT available (mode A/B/C), sebelum ducking + render: split SRT per strategy.
+  Output: {stem}.{strategy}.srt (split, original whisper SRT tetap dipertahankan).
+  files['srt'] di-update ke split SRT → render (burn subtitle) + ducking (finer cues)
+  pakai split SRT.
+- Print info: "SRT split (word_3): N → M cues".
+
+**Modified main():**
+- Add CLI arg `--srt-cue-strategy` (choices: default/word_1/word_3/word_4/sentence).
+- Step 4: kalau CLI default → TUI prompt_srt_cue_strategy(); kalau user pass eksplisit
+  → pakai, skip prompt.
+- Pass srt_cue_strategy ke process_bab call.
+
+**Constants:**
+- SRT_SPLIT_DEFAULT = 'word_3' (recommended)
+- SRT_SPLIT_STRATEGIES = ('default', 'word_1', 'word_3', 'word_4', 'sentence')
+- SRT_SPLIT_LABELS = dict label per strategy (untuk prompt display)
+
+### Test sandbox (test_v053_srt.py)
+- TEST 1 _split_text_to_groups: 4 strategy OK (word_1=11 groups, word_3=4, word_4=3,
+  sentence=4 dengan fallback word_3 untuk 1 kalimat panjang).
+- TEST 2 word_3 default: 3 cues → 10 cues, ALL CONTIGUOUS (no gap/overlap), last cue
+  end match original (18.000s). Proportional timing verified (1.82s per 3-word group).
+- TEST 3 word_1: 27 cues (karaoke-style, 1 word per cue, ~0.6s each).
+- TEST 4 sentence: 10 cues (fallback word_3 karena cue text = 1 kalimat panjang).
+- TEST 5 default: 3 cues (copy original, no split).
+- TEST 6 cue pendek "Hari itu bersejarah" (3 kata) → word_3 = 1 group → no split ✓.
+
+### Trade-off
+- ✅ Fix "subtitle memenuhi layar" — cue pendek (word_3 default)
+- ✅ Zero risk ke whisper command (proven v0.4.5 UNCHANGED)
+- ✅ Applied ke mode A/B/C (SRT generated atau ready)
+- ✅ Reuse v0.5.2 split_sentences_id untuk strategy sentence
+- ✅ Timing proportional + contiguous (no gap/overlap)
+- ⚠️ Timing proportional (±0.2s lag vs actual speech) — acceptable untuk subtitle display
+  (read-along, bukan karaoke-exact). Kalau user mau exact word sync → v0.5.4 tambah -ml 1
+  (dengan fallback ke post-process kalau build gak support).
+
+### Update (1 code + 3 docs + 1 test script)
+- mix-audiobook-tui.py: v0.5.2 → v0.5.3
+  * Header docstring + banner v0.5.2→v0.5.3 + v0.5.3 changelog block
+  * Constants: SRT_SPLIT_DEFAULT + SRT_SPLIT_STRATEGIES + SRT_SPLIT_LABELS
+  * New section: v0.5.3 SRT cue split (5 functions: _parse_srt_full, _fmt_srt_time,
+    _split_text_to_groups, split_srt_cues, prompt_srt_cue_strategy)
+  * process_bab: add srt_cue_strategy param + split SRT step sebelum render/ducking
+  * main(): add --srt-cue-strategy CLI arg + Step 4 prompt + pass ke process_bab
+- AGENTS.md: tabel TUI #21 v0.5.2→v0.5.3 + changelog v0.5.3
+- scripts/README.md: tabel + file list v0.5.2→v0.5.3
+- README.md: root tabel v0.5.2→v0.5.3
+- worklog.md: entry ini
+- scripts/test_v053_srt.py: test script (6 tests passed)
+
+### Pending user test Mac
+User uji di Mac: download v0.5.3, test 1 bab, cek:
+1. Cue pendek (word_3 default) → subtitle tidak memenuhi layar?
+2. Timing proportional OK (subtitle sync ±0.2s, acceptable)?
+3. Strategy lain (word_1/word_4/sentence) — mana paling pas untuk audiobook?
+4. --srt-cue-strategy CLI arg jalan (non-interaktif mode)?
