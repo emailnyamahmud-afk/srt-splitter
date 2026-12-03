@@ -1,7 +1,36 @@
 #!/usr/bin/env python3
-"""mix-audiobook-tui.py v0.5.1 — Audiobook MP4 generator (TUI #21)
+"""mix-audiobook-tui.py v0.5.2 — Audiobook MP4 generator (TUI #21)
 
 Text/WAV + thumbnail → MP4 dengan static image + burn subtitle + optional backsound + optional logo.
+
+v0.5.2 (03 Dec 2026) — NEW: Sentence split + number normalize (supertonic path only):
+  - User feedback: "pada mode model supertonic di v0.5.1 = di mac user sudah jalan, tapi
+    'agak' kurang natural. Bisakah parsing text dari awal dipisah/split per kalimat?
+    mungkin dibikin banyak cue, setidaknya mengikuti tanda baca, dalam pembacaan angka
+    juga kurang aurat, apakah bisa di normalisasi?"
+  - Riset supertonic (PyPI): engine SUDAH normalisasi angka internal TAPI pakai KONVENSI
+    ENGLISH (','=thousand, '.'=decimal). Indonesian BERBALIK ('.'=thousand, ','=decimal).
+    Akibatnya '50.000' (ID=lima puluh ribu) dibaca supertonic "fifty point zero zero zero"
+    → "kurang aurat". Splitting internal supertonic = char-based 300 char (BUKAN sentence
+    boundary) → kalimat terpotong mid-way → prosody flat.
+  - Fix 2 fitur (HANYA supertonic path, edge-tts sudah OK baca angka Indonesian native):
+    1. normalize_numbers_id(text) — pre-convert SEMUA angka → words Indonesian via
+       num2words(lang='id'). 9 pattern: uang Rp/$, persen, ordinal ke-N, tahun+an,
+       desimal comma (ID), ribuan dot (ID), desimal dot (English), integer murni.
+       Verified: 50000→"lima puluh ribu", 3.14→"tiga koma satu empat", "kelima".
+       Bypass supertonic English convention → angka dibaca Indonesian native.
+    2. split_sentences_id(text) + chunk_sentences(text, max_chars=300) — split per
+       kalimat (protect abbreviasi dll./No./Th. + angka + URL + inisial), merge kalimat
+       pendek sampai ~300 char. Vs v0.5.1 chunk_paragraphs 1500 char → supertonic fokus
+       1-3 kalimat per call → prosody lebih natural.
+    3. Crossfade antar chunk 50ms → 150ms (SENTENCE_CROSSFADE_MS) = natural pause antar
+       kalimat (vs 50ms antar paragraph).
+  - Dependency baru: num2words (pip install num2words, pure Python 50KB, no heavy deps).
+    Kalau belum install → normalize_numbers_id return text as-is (graceful fallback,
+    supertonic baca angka English convention seperti v0.5.1).
+  - Edge-tts path TIDAK diubah (user confirm: "untuk edge sudah ok dalam baca angka").
+  - Pattern TIDAK dinormalisasi (biarkan supertonic handle): tanggal 17/8/1945 (ambigu),
+    romawi III/IV (konteks-dependent), range 1945-2026 (bisa tahun/count).
 
 v0.5.1 (03 Dec 2026) — NEW: Supertonic voice picker (10 voice, mirror edge-tts UX):
   - User request: "pada tts supertonic = buat ada pilihan voice = F1, F2, F3, F4, F5,
@@ -267,8 +296,11 @@ DEFAULT_STEPS = 8
 DEFAULT_SPEED = 1.05
 LUFS_TARGET = -16             # YouTube loudness target (user pick Q5)
 RENDER_FPS = 30
-MAX_CHUNK_CHARS = 1500        # supertonic per-call text limit safety
-CROSSFADE_MS = 50             # antar chunk WAV
+MAX_CHUNK_CHARS = 1500        # supertonic per-call text limit safety (edge-tts path, legacy)
+CROSSFADE_MS = 50             # antar chunk WAV (edge-tts path + mode B/C)
+# v0.5.2: Sentence split + number normalize (supertonic path only)
+MAX_SENTENCE_CHARS = 300      # supertonic: merge kalimat pendek sampai ~300 char (match internal max_chunk_length)
+SENTENCE_CROSSFADE_MS = 150   # supertonic: crossfade antar kalimat (natural pause, vs 50ms antar paragraph)
 
 # v0.3: Encoder config (backport mix-tui.py style)
 VIDEO_BITRATE = '1.5M'        # h264_videotoolbox target bitrate (1080x1920 vertical)
@@ -404,7 +436,7 @@ def clear_screen():
 
 def print_banner():
     print('╔' + '═' * 62 + '╗')
-    print('║  📚 Mix Audiobook TUI v0.5.1 — Audiobook MP4 generator        ║')
+    print('║  📚 Mix Audiobook TUI v0.5.2 — Audiobook MP4 generator        ║')
     print('║  text/WAV + thumbnail → MP4 + static img + sub + bg + logo     ║')
     print('║  TTS: supertonic (10 voice F1-F5/M1-M5) / edge-tts (online)    ║')
     print('╚' + '═' * 62 + '╝')
@@ -982,12 +1014,252 @@ def generate_duck_envelope_wav(segments, total_dur, output_path,
 
 
 # ============================================================
+# v0.5.2: Indonesian text preprocessing — sentence split + number normalize
+# Supertonic path only (edge-tts sudah OK baca angka Indonesian native).
+# ============================================================
+
+# Indonesian common abbreviations — jangan split kalimat setelah titik ini.
+# Source: KBBI abbreviations + narrative text umum (audiobook sejarah/sastra).
+ID_ABBREVIATIONS = (
+    'dll', 'dsb', 'dst', 'tsb', 'spt', 'yg', 'krn', 'bln', 'tgl', 'thn', 'th',
+    'jl', 'pt', 'cv', 'no', 'bab', 'vol', 'hal', 'jml', 'sda', 'yk', 'hr', 'ms',
+    'sd', 'jkt', 'dki', 'kp', 'rt', 'rw', 'dr', 'prof', 'kh', 'h', 'st', 'sdh',
+    'bs', 'bg', 'kr', 'utk', 'dgn', 'tdk', 'bgs', 'org', 'cm', 'kp', 'pp',
+)
+
+
+def normalize_numbers_id(text):
+    """Convert angka di text → words Indonesian (bypass supertonic English convention).
+
+    v0.5.2: Supertonic normalisasi angka internal PAKAI KONVENSI ENGLISH
+    (',' = thousand, '.' = decimal). Indonesian convention BERBALIK
+    ('.' = thousand, ',' = decimal). Akibatnya '50.000' (ID=lima puluh ribu)
+    dibaca supertonic "fifty point zero zero zero" → "kurang aurat".
+    Pre-convert ke words → supertonic baca words langsung (lang='id' tokenization).
+
+    Pakai num2words(lang='id') — verified: 50000→"lima puluh ribu", 3.14→"tiga
+    koma satu empat", ordinal "kelima", year "seribu sembilan ratus sembilan puluh".
+
+    Pattern yg dinormalisasi (urutan PENTING — specific dulu, generic terakhir):
+      1. Uang Rp    : Rp 50.000, Rp50.000      → "lima puluh ribu rupiah"
+      2. Uang $     : $100, $50,5              → "seratus dolar", "lima puluh koma lima dolar"
+      3. Persen     : 50%, 50,5%               → "lima puluh persen"
+      4. Ordinal    : ke-5, ke-20              → "kelima", "kedua puluh"
+      5. Tahun+an   : 1990an, 1990-an          → "seribu... an" (era)
+      6. Desimal ,  : 3,14, 50,5               → "tiga koma satu empat"
+      7. Ribuan .   : 50.000, 1.500.000        → "lima puluh ribu"
+      8. Desimal .  : 1.5, 3.14 (English conv) → "satu koma lima"
+      9. Integer    : 2026, 50                 → "dua ribu dua puluh enam"
+
+    Pattern yg TIDAK dinormalisasi (biarkan supertonic handle):
+      - Tanggal 17/8/1945 (ambigu, split → salah konteks)
+      - Romawi III, IV (konteks-dependent)
+      - Range 1945-2026 (bisa tahun/count)
+    """
+    try:
+        from num2words import num2words
+    except ImportError:
+        # num2words tidak terinstall → skip normalization (text as-is, fallback ke supertonic)
+        return text
+
+    # 1. Uang Rp: Rp 50.000 / Rp50.000 / Rp.50.000
+    def _rp(m):
+        amt = m.group(1).replace('.', '')
+        try:
+            return num2words(int(amt), lang='id') + ' rupiah'
+        except Exception:
+            return m.group(0)
+    text = re.sub(r'[Rr][Pp]\.?\s*(\d{1,3}(?:\.\d{3})+|\d+)', _rp, text)
+
+    # 2. Uang $: $100 / $50,5 / $1.500
+    def _usd(m):
+        amt = m.group(1)
+        if ',' in amt:
+            w, d = amt.split(',', 1)
+            w = w.replace('.', '')
+            try:
+                return num2words(float(f'{w}.{d}'), lang='id') + ' dolar'
+            except Exception:
+                return m.group(0)
+        amt_c = amt.replace('.', '')
+        try:
+            return num2words(int(amt_c), lang='id') + ' dolar'
+        except Exception:
+            return m.group(0)
+    text = re.sub(r'\$(\d{1,3}(?:[.,]\d{3})+(?:,\d+)?|\d+(?:,\d+)?)', _usd, text)
+
+    # 3. Persen: 50% / 50,5%
+    def _pct(m):
+        s = m.group(1)
+        if ',' in s:
+            w, d = s.split(',', 1)
+            try:
+                return num2words(float(f'{w}.{d}'), lang='id') + ' persen'
+            except Exception:
+                return m.group(0)
+        try:
+            return num2words(int(s), lang='id') + ' persen'
+        except Exception:
+            return m.group(0)
+    text = re.sub(r'(\d+(?:,\d+)?)\s*%', _pct, text)
+
+    # 4. Ordinal: ke-1 / ke-5 / ke-20 (case insensitive)
+    #    num2words ordinal ID sudah include prefix "ke" (5→"kelima", 20→"kedua puluh")
+    #    Jadi jangan prepend "ke" lagi (bug awal: "ke"+"kelima"="kekelima")
+    def _ord(m):
+        try:
+            return num2words(int(m.group(1)), lang='id', to='ordinal')
+        except Exception:
+            return m.group(0)
+    text = re.sub(r'ke-(\d+)', _ord, text, flags=re.IGNORECASE)
+
+    # 5. Tahun + sufiks era: 1990an / 1990-an / 1990'an
+    def _year_an(m):
+        try:
+            return num2words(int(m.group(1)), lang='id', to='year') + ' an'
+        except Exception:
+            return m.group(0)
+    text = re.sub(r'(\d{4})(?:-?an|\'an)', _year_an, text)
+
+    # 6. Desimal Indonesian (comma): 3,14 / 50,5  (tapi BUKAN persen — sudah dihandle step 3)
+    def _dec_c(m):
+        try:
+            return num2words(float(f'{m.group(1)}.{m.group(2)}'), lang='id')
+        except Exception:
+            return m.group(0)
+    text = re.sub(r'(\d+),(\d+)(?!\s*%)', _dec_c, text)
+
+    # 7. Ribuan Indonesian (dot separator): 50.000 / 1.500.000
+    def _thou(m):
+        try:
+            return num2words(int(m.group(0).replace('.', '')), lang='id')
+        except Exception:
+            return m.group(0)
+    text = re.sub(r'\d{1,3}(?:\.\d{3})+', _thou, text)
+
+    # 8. Desimal English (dot, sisa yg bukan ribuan): 1.5 / 3.14
+    def _dec_d(m):
+        try:
+            return num2words(float(m.group(0)), lang='id')
+        except Exception:
+            return m.group(0)
+    text = re.sub(r'\d+\.\d+', _dec_d, text)
+
+    # 9. Integer murni (sisa standalone): 2026 / 50 / 1945
+    def _int(m):
+        try:
+            return num2words(int(m.group(0)), lang='id')
+        except Exception:
+            return m.group(0)
+    text = re.sub(r'\b\d+\b', _int, text)
+
+    return text
+
+
+def split_sentences_id(text):
+    """Split text per kalimat Indonesian. Protect abbreviations + angka + URL.
+
+    Algoritma:
+    1. Protect patterns yg mengandung titik TAPI bukan akhir kalimat:
+       - Abbreviasi (dll. dsb. No. Th.) → titik diganti sentinel
+       - Angka dengan titik/koma (50.000, 3,14, 3.14) → protect
+       - URL/email → protect
+       - Inisial (J.K. A.B.) → protect
+    2. Split pada [.!?]+ diikuti whitespace
+    3. Restore sentinel → titik
+    4. Filter empty, strip
+
+    Returns: list of sentence strings.
+    Edge case: abbreviasi di akhir kalimat ("...dll. Dia pergi.") — sentinel protect
+    titik abbreviation, jadi TIDAK split di sana. Hasil: 1 chunk berisi 2 kalimat.
+    Acceptable (lebih baik dari 1500-char paragraph, dan TTS baca sebagai 1 napas).
+    """
+    sentinels = []
+
+    # Normalize whitespace: newline → space, collapse multiple spaces
+    # (text dari strip_markdown bisa ada \n di tengah kalimat → jangan biarkan
+    # break sentence mid-way)
+    text = re.sub(r'\s+', ' ', text).strip()
+
+    def _protect(m):
+        sentinels.append(m.group(0))
+        return f'\x00{len(sentinels) - 1}\x00'
+
+    # Protect abbreviasi: "dll." "No." "Th." dst (word boundary + abbrev + dot)
+    text = re.sub(r'\b(?:' + '|'.join(ID_ABBREVIATIONS) + r')\.',
+                  _protect, text, flags=re.IGNORECASE)
+
+    # Protect angka dengan titik/koma (ribuan/desimal): 50.000, 3,14, 1.5
+    text = re.sub(r'\d{1,3}(?:[.,]\d{3})+', _protect, text)   # ribuan
+    text = re.sub(r'\d+[.,]\d+', _protect, text)               # desimal
+
+    # Protect URL + email
+    text = re.sub(r'https?://\S+', _protect, text)
+    text = re.sub(r'www\.\S+', _protect, text)
+    text = re.sub(r'\S+@\S+\.\S+', _protect, text)
+
+    # Protect inisial berurutan: J.K. / A.B.C.
+    text = re.sub(r'(?:[A-Z]\.){2,}', _protect, text)
+
+    # Protect ordinal ke-N (titik/koma di dalam angka sudah protected, tapi "ke-" intact)
+
+    # Split pada [.!?]+ diikuti whitespace (akhir kalimat)
+    parts = re.split(r'(?<=[.!?])\s+', text)
+
+    # Restore sentinels
+    def _restore(m):
+        return sentinels[int(m.group(1))]
+    sentences = []
+    for p in parts:
+        p = re.sub(r'\x00(\d+)\x00', _restore, p).strip()
+        if p:
+            sentences.append(p)
+    return sentences
+
+
+def chunk_sentences(text, max_chars=MAX_SENTENCE_CHARS):
+    """Split text per kalimat, merge kalimat pendek sampai ~max_chars.
+
+    v0.5.2 supertonic path: ganti chunk_paragraphs (1500 char) → chunk_sentences
+    (300 char ≈ 1-3 kalimat). Supertonic fokus 1-3 kalimat per call → prosody
+    lebih natural + crossfade 150ms antar chunk = natural pause antar kalimat.
+
+    Returns: list of chunk strings (tiap chunk = 1-3 kalimat, ≤ max_chars).
+    """
+    sentences = split_sentences_id(text)
+    if not sentences:
+        return []
+    chunks = []
+    current = ''
+    for s in sentences:
+        # Kalimat sangat panjang (> max_chars) → tetap 1 chunk (tidak split mid-sentence)
+        if len(current) + len(s) + 1 > max_chars and current:
+            chunks.append(current)
+            current = s
+        else:
+            current = (current + ' ' + s).strip() if current else s
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+# ============================================================
 # Supertonic WAV generation (Narration mode)
 # ============================================================
 
 def generate_wav_supertonic(text, voice, out_wav, lang='id'):
-    """Generate WAV via supertonic Narration mode.
-    Chunk per paragraph → synthesize per chunk → concat w/ crossfade → resample 48kHz stereo → encode.
+    """Generate WAV via supertonic Narration mode (v0.5.2: sentence split + number normalize).
+
+    v0.5.2 pipeline:
+    1. normalize_numbers_id(text) — convert angka → words Indonesian
+       (bypass supertonic English convention: 50.000 → "lima puluh ribu")
+    2. chunk_sentences(text_normalized) — split per kalimat, merge pendek sampai ~300 char
+       (vs v0.5.1 chunk_paragraphs 1500 char → prosody lebih natural per kalimat)
+    3. synthesize per chunk → concat w/ crossfade 150ms (natural pause antar kalimat)
+    4. resample 44100→48kHz stereo → encode WAV
+
+    Edge-tts path TIDAK pakai ini (edge sudah OK baca angka Indonesian native).
+
     Returns: (duration_sec, True) or (0, False) on failure.
     """
     try:
@@ -998,10 +1270,16 @@ def generate_wav_supertonic(text, voice, out_wav, lang='id'):
         print('     Install: pip install supertonic numpy')
         return (0, False)
 
-    chunks = chunk_paragraphs(text, max_chars=MAX_CHUNK_CHARS)
+    # v0.5.2: normalize angka → words Indonesian (bypass supertonic English convention)
+    text_norm = normalize_numbers_id(text)
+    if text_norm != text:
+        print(f'  v0.5.2: angka dinormalisasi → words Indonesian (num2words lang=id)')
+    # v0.5.2: split per kalimat (vs v0.5.1 per paragraph 1500 char)
+    chunks = chunk_sentences(text_norm, max_chars=MAX_SENTENCE_CHARS)
     if not chunks:
-        print('  ❌ Text kosong setelah strip markdown')
+        print('  ❌ Text kosong setelah strip markdown / sentence split')
         return (0, False)
+    print(f'  v0.5.2: {len(chunks)} chunk kalimat (max {MAX_SENTENCE_CHARS} char, crossfade {SENTENCE_CROSSFADE_MS}ms)')
 
     print(f'  Load supertonic model (first run download ~400MB, cached)...')
     try:
@@ -1043,8 +1321,8 @@ def generate_wav_supertonic(text, voice, out_wav, lang='id'):
     if not all_audio:
         return (0, False)
 
-    # concat with crossfade (CROSSFADE_MS)
-    crossfade_samples = int(SUPERTONIC_NATIVE_SR * CROSSFADE_MS / 1000)
+    # concat with crossfade (SENTENCE_CROSSFADE_MS — natural pause antar kalimat, v0.5.2)
+    crossfade_samples = int(SUPERTONIC_NATIVE_SR * SENTENCE_CROSSFADE_MS / 1000)
     final = all_audio[0]
     for nxt in all_audio[1:]:
         if len(final) >= crossfade_samples and len(nxt) >= crossfade_samples:

@@ -26,7 +26,7 @@ Python TUI untuk workflow dubbing bahasa eksternal → Indonesia / Jawa / Sunda.
 | 18 | **piper-tts-tui.py v0.2** (TTS LOKAL offline via Piper VITS ONNX, GPU Metal CoreML EP, SRT + Narasi mode) | ⚠ UNTESTED (sandbox fungsi core OK 22 Nov 2026, generate test pending HF rate-limit, belum diuji di Mac) |
 | 19 | **voicestudio-tts-tui.py v1.0** (TTS via VoiceStudio local API localhost:3900, 4 voice profile anton/sari ID+JV, GPU Metal CoreML) | ⚠ SLOW (user test 23 Nov 2026: suara bagus sesuai reff, tapi 16s SRT = 8 menit. Superseded oleh supertonic #20) |
 | 20 | **supertonic-tts-tui.py v0.5** (TTS LOKAL Supertone Supertonic 3 ONNX, 10 voice builtin M1-M5/F1-F5, deterministic no drift, RTF ~0.012 = ~100x OmniVoice, model sama subtitlekit.com. v0.2: SRT Pro mode multi-voice auto-gender via inaSpeechSegmenter. v0.3: Smart Fit adopt edge-tts v7.6 pattern + hapus TRUNCATE. v0.4: fix cue terpotong di akhir — TRIM_TAIL -20 + cap 2.0x + TRUNCATE re-introduce. v0.5: SRT mode = speed=cap untuk SEMUA cue, DILARANG natural — user explicit "USER MAU PAKE 1.5 TITIK, natural hanya mode non-srt") | ✅ Production candidate (user VLC test 23 Nov 2026: sangat bagus, jauh lebih bagus dari edge-tts, ID laki+perempuan OK, 1jam SRT ~30menit. v0.5 fix AI salah hormati pilihan user 30 Nov 2026 pending retest. v0.2 Pro pending Mac test) |
-| 21 | **mix-audiobook-tui.py v0.5.1** (Audiobook MP4 generator: text/WAV + thumbnail → MP4 static image + burn subtitle + optional backsound + optional logo, 3 mode auto-detect A/B/C, supertonic 10-voice/edge-tts engine, h264_videotoolbox) | ⚠ UNTESTED (sandbox logic 55/55 passed 25 Nov 2026, code evolve v0.1→v0.5.1 by user, belum diuji end-to-end di Mac) |
+| 21 | **mix-audiobook-tui.py v0.5.2** (Audiobook MP4 generator: text/WAV + thumbnail → MP4 static image + burn subtitle + optional backsound + optional logo, 3 mode auto-detect A/B/C, supertonic 10-voice/edge-tts engine, v0.5.2 supertonic: sentence split + number normalize num2words, h264_videotoolbox) | ⚠ UNTESTED (sandbox 55/55 + v0.5.2 text test 12/12 passed, belum diuji end-to-end di Mac) |
 
 **Eksperimen TTS (TIDAK bernomor, DEPRECATED):** `omnivoice-tts-tui.py v0.7` — ❌ DEPRECATED (ref clone berantakan per user VLC test 23 Nov 2026, v0.7 fix 3 lapis tidak solve drift). Pakai supertonic #20.
 
@@ -70,7 +70,7 @@ Python TUI untuk workflow dubbing bahasa eksternal → Indonesia / Jawa / Sunda.
 | piper-tts-tui.py v0.2 | 18 | TTS LOKAL offline (Piper VITS ONNX, GPU Metal CoreML EP, SRT + Narasi mode) | HDD/tts/ |
 | voicestudio-tts-tui.py v1.0 | 19 | TTS via VoiceStudio local API (localhost:3900, 4 voice anton/sari ID+JV, SLOW) | HDD/tts/ |
 | supertonic-tts-tui.py v0.2 | 20 | TTS LOKAL Supertone Supertonic 3 ONNX (10 voice M1-M5/F1-F5 deterministic, ~100x edge speed) | HDD/tts/ |
-| mix-audiobook-tui.py v0.5.1 | 21 | Audiobook MP4 generator (text/WAV + thumbnail → MP4 static image + subtitle + backsound + logo, supertonic 10-voice/edge-tts) | HDD/audiobook/ |
+| mix-audiobook-tui.py v0.5.2 | 21 | Audiobook MP4 generator (text/WAV + thumbnail → MP4 static image + subtitle + backsound + logo, supertonic 10-voice/edge-tts, v0.5.2 sentence split + num normalize) | HDD/audiobook/ |
 | config.py | — | Base path SSD/HDD | — |
 | upload-supabase.py | — | Upload kamus ke Supabase | — |
 | GEMINI_TTS.md | 15 | Dokumentasi TUI #15 (cara pakai, kapan pakai) | — |

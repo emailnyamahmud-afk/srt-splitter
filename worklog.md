@@ -8330,3 +8330,98 @@ yg masih v0.1 (outdated: masih sebut "Ken Burns" yg sudah dihapus v0.4.1).
   code evolve by user v0.3-v0.5.1 belum ada report test Mac end-to-end).
 - mix-audiobook #21 pakai model: ggml-medium.bin (whisper.cpp, ~/Dubbing/whisper-models/) +
   supertonic3 (~/.cache/supertonic3/, 10 voice). Keduanya ready di Mac (inventaris model verified).
+
+---
+
+## 03 Dec 2026 (sore) — mix-audiobook-tui v0.5.2: sentence split + number normalize (supertonic path)
+
+### Konteks
+User feedback: "pada mode model supertonic di v0.5.1 = di mac user sudah jalan, tapi 'agak'
+kurang natural. Bisakah parsing text dari awal dipisah/split per kalimat? mungkin dibikin
+banyak cue, setidaknya mengikuti tanda baca, dalam pembacaan angka juga kurang aurat, apakah
+bisa di normalisasi?"
+
+User acc plan + eksekusi. User confirm: "untuk edge sudah ok dalam baca angka" → edge-tts
+path TIDAK diubah. Hanya supertonic path.
+
+### Riset findings (PyPI supertonic-1.3.1)
+- Supertonic SUDAH normalisasi angka internal (lulus uji $5.2M, dates, 30kph dimana
+  ElevenLabs/OpenAI/Microsoft gagal). TAPI pakai KONVENSI ENGLISH (','=thousand, '.'=decimal).
+- Indonesian BERBALIK ('.'=thousand, ','=decimal). Akibatnya '50.000' (ID=lima puluh ribu)
+  dibaca supertonic "fifty point zero zero zero" → "kurang aurat".
+- Splitting internal supertonic = char-based max_chunk_length=300 (BUKAN sentence boundary)
+  → kalimat terpotong mid-way → prosody flat.
+- num2words(lang='id') verified: 50000→"lima puluh ribu", 3.14→"tiga koma satu empat",
+  ordinal 5→"kelima", year 1990→"seribu sembilan ratus sembilan puluh".
+
+### Fix v0.5.2 (supertonic path only, edge-tts tidak diubah)
+
+**New functions:**
+1. `normalize_numbers_id(text)` — pre-convert SEMUA angka → words Indonesian via num2words.
+   9 pattern (urutan specific→generic): uang Rp/$, persen, ordinal ke-N, tahun+an, desimal
+   comma (ID), ribuan dot (ID), desimal dot (English), integer murni. Bypass supertonic
+   English convention → angka dibaca Indonesian native. Graceful fallback: kalau num2words
+   belum install → return text as-is (supertonic baca English convention seperti v0.5.1).
+2. `split_sentences_id(text)` — split per kalimat Indonesian. Protect abbreviasi
+   (dll./dsb./No./Th./dst — 40+ abbreviasi) + angka (ribuan/desimal) + URL/email + inisial
+   (J.K.) via sentinel placeholder. Normalize whitespace (newline→space). Split pada [.!?]+.
+3. `chunk_sentences(text, max_chars=300)` — merge kalimat pendek sampai ~300 char
+   (match supertonic internal max_chunk_length). Vs v0.5.1 chunk_paragraphs 1500 char.
+
+**Modified generate_wav_supertonic:**
+- Pipeline: normalize_numbers_id(text) → chunk_sentences(text_norm, 300) → synthesize per
+  chunk → concat crossfade 150ms (SENTENCE_CROSSFADE_MS, vs 50ms v0.5.1) → resample → encode.
+- Print v0.5.2 info: "angka dinormalisasi", "N chunk kalimat (max 300 char, crossfade 150ms)".
+
+**Constants:**
+- MAX_SENTENCE_CHARS = 300 (supertonic path, match internal max_chunk_length)
+- SENTENCE_CROSSFADE_MS = 150 (natural pause antar kalimat, vs 50ms antar paragraph)
+
+**Dependency:** num2words (pip install num2words, pure Python 50KB, no heavy deps).
+
+### Bug ditemukan + fixed saat test sandbox
+1. **Ordinal prefix bug**: num2words ordinal ID sudah include "ke" (5→"kelima"). Awal code
+   prepend "ke" lagi → "ke"+"kelima"="kekelima". FIX: jangan prepend, return ordinal langsung.
+2. **Newline mid-sentence**: text dari strip_markdown ada \n di tengah kalimat →
+   split_sentences break mid-way. FIX: normalize whitespace (\s+ → ' ') di awal split.
+
+### Test sandbox (test_v052_text.py)
+- TEST 1 normalize_numbers_id: 12/12 OK (uang Rp/$, persen, ordinal, tahun+an, desimal,
+  ribuan, integer, abad — semua pattern verified)
+- TEST 2 split_sentences_id: 8 cases OK (basic, abbreviasi dll./No., angka ribuan/desimal,
+  ellipsis, inisial J.K., multi kalimat)
+- TEST 3 chunk_sentences: 6 kalimat merge → 1 chunk (254 char, under 300) OK
+- TEST 4 combined simulasi audiobook:
+  * "ke-19" → "kesembilan belas" ✓
+  * "50.000" → "lima puluh ribu" ✓
+  * "Rp 1.500.000.000" → "satu miliar lima ratus juta rupiah" ✓
+  * "1890an" → "seribu delapan ratus sembilan puluh an" ✓
+  * "75,5%" → "tujuh puluh lima koma lima persen" ✓
+  * "ke-31" → "ketiga puluh satu" ✓
+  * Newline → space fix: kalimat tidak break mid-way ✓
+
+### Pattern TIDAK dinormalisasi (biarkan supertonic handle)
+- Tanggal 17/8/1945 (ambigu, split → salah konteks)
+- Romawi III/IV (konteks-dependent: raja vs bab vs angka)
+- Range 1945-2026 (bisa tahun/count)
+
+### Update (1 code + 3 docs + 1 test script)
+- mix-audiobook-tui.py: v0.5.1 → v0.5.2
+  * Header docstring + banner v0.5.1→v0.5.2 + v0.5.2 changelog block
+  * Constants: MAX_SENTENCE_CHARS + SENTENCE_CROSSFADE_MS
+  * New section: v0.5.2 Indonesian text preprocessing (ID_ABBREVIATIONS + 3 functions)
+  * generate_wav_supertonic: normalize + chunk_sentences + crossfade 150ms
+- AGENTS.md: tabel TUI #21 v0.5.1→v0.5.2 + changelog v0.5.2
+- scripts/README.md: tabel + file list v0.5.1→v0.5.2
+- README.md: root tabel v0.5.1→v0.5.2
+- worklog.md: entry ini
+- scripts/test_v052_text.py: test script (12/12 + 8 + 1 + combined verified)
+
+### Pending user test Mac (1 bab)
+User akan uji di Mac dengan 1 bab audiobook. Yang dicek:
+1. Angka dibaca Indonesian native (bukan English convention) — "kurang aurat" teratasi?
+2. Prosody lebih natural per kalimat (bukan flat 1500-char stream)?
+3. Crossfade 150ms antar kalimat = natural pause (bukan terlalu cepat/panjang)?
+4. num2words install OK di Mac (pip install num2words)?
+
+Setup user Mac: `pip install num2words` (dependency baru, pure Python 50KB).
