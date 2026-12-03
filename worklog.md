@@ -8277,3 +8277,56 @@ SRT mode (main_srt + main_srt_pro) = speed=cap untuk SEMUA cue.
    Jangan blind-copy pattern antar TUI kalau user behavior beda.
 5. **User test = ground truth**: AI bisa explain "natural = speed=1.0, cap=max" dengan
    logika, tapi user explicit "DILARANG NATURAL" = implement apa user mau, bukan debat.
+
+---
+
+## 03 Dec 2026 — mix-audiobook-tui v0.5.1: docs sync (code evolve v0.1→v0.5.1 by user)
+
+### Konteks
+User update mix-audiobook-tui.py massif (commit c6bc3ac "v0.5.1", +2792 lines net).
+Sandbox local tertinggal (sandbox recycled antar session). Sync git reset --hard
+origin/main untuk dapat update user. AI baca code lengkap (3491 lines) + update docs
+yg masih v0.1 (outdated: masih sebut "Ken Burns" yg sudah dihapus v0.4.1).
+
+### Evolusi mix-audiobook v0.1 → v0.5.1 (dari header docstring code)
+
+| Versi | Tanggal | Perubahan |
+|-------|---------|-----------|
+| v0.1 | 25 Nov | Initial: Audiobook MP4 generator, 3 mode A/B/C, Ken Burns, supertonic M5 only |
+| v0.3 | 25 Nov | FIX Ken Burns invisible + hardware encoder h264_videotoolbox (~5-10x vs libx264) + ETA progress bar |
+| v0.4 | 25 Nov | NEW: Optional backsound music dengan SRT-driven ducking (amultiply + envelope WAV), intro/outro fade 2s |
+| v0.4.1 | 25 Nov | REMOVE Ken Burns (image static, render ringan ~30-50% cepat, cocok audiobook "album cover") |
+| v0.4.2 | 25 Nov | FIX "kaget di telinga": linear→cosine S-curve fade, default 200→400ms (industry standard ducking) |
+| v0.4.3 | 25 Nov | NEW: Logo overlay (burn PNG, 4 corner + opacity 100/50/30%, backport mix-tui v3.8.2 + enhancement) |
+| v0.4.4 | 25 Nov | NEW: Backsound mode constant (default, music stabil) vs ducking (opt-in, jeda panjang). TTS padat 106% coverage = ducking bikin kaget |
+| v0.4.5 | 29 Nov | NEW: Pilih range bab (mis. 1-5, 6-10) untuk render bertahap |
+| v0.4.6 | 29 Nov | NEW: Live transcript display saat whisper generate SRT (Popen stdout/stderr dual thread reader) |
+| v0.4.7 | 29 Nov | FIX: Heartbeat fallback + dual-format parser (iterasi 3, build whisper-cli user gak stream transcript) |
+| v0.4.8 | 29 Nov | AUDIT FIX: hapus 3 bug v0.4.7 (-pp flag spekulatif, race condition stdout+stderr, print tanpa lock) |
+| v0.5.0 | 30 Nov | NEW: Edge TTS engine option (adopt edge-tts-tui v7.6: 4 voice ID/Jawa, rate/pitch adjustable, cache per paragraph) |
+| v0.5.1 | 03 Dec | NEW: Supertonic voice picker 10 voice F1-F5/M1-M5 (mirror edge-tts UX, riset supertonic-1.3.1 voice style language-agnostic) |
+
+### Fitur v0.5.1 (current)
+- **3 mode auto-detect**: A text→TTS→whisper→render / B wav→whisper→render / C ready→render
+- **TTS engine**: supertonic (lokal, 10 voice F1-F5/M1-M5) atau edge-tts (online, 4 voice Ardi/Gadis/Dimas/Siti)
+- **Image**: static (Ken Burns removed v0.4.1), auto-detect res vertical/horizontal/square
+- **Subtitle**: burn SRT (whisper-cli generate, live transcript display v0.4.6)
+- **Backsound**: optional, constant mode (default stabil) atau ducking (SRT-driven, opt-in)
+- **Logo**: optional PNG overlay, 4 corner + opacity
+- **Bab scope**: batch semua / range (1-5) / tunggal
+- **Encoder**: h264_videotoolbox (Apple Silicon hardware), loudnorm -16 LUFS (YouTube)
+- **Output**: AUDIOBOOK_DIR/{stem}.mp4
+
+### Update docs (4 lokasi)
+- AGENTS.md tabel TUI #21: v0.1→v0.5.1 (hapus "Ken Burns", tambah static image + backsound + logo + bab range + edge TTS + voice picker + hardware encoder + changelog v0.3-v0.5.1)
+- scripts/README.md tabel TUI #21 + file list: v0.1→v0.5.1
+- README.md root tabel TUI #21: v0.1→v0.5.1
+- worklog.md: entry ini
+
+### Catatan
+- Code header docstring = dokumentasi paling up-to-date (user tulis changelog detail v0.3-v0.5.1).
+- Docs eksternal (AGENTS/README/scripts/README) sebelumnya tertinggal v0.1. Sekarang synced.
+- Status tetap UNTESTED end-to-end di Mac (sandbox 55/55 test passed 25 Nov untuk v0.1 logic core,
+  code evolve by user v0.3-v0.5.1 belum ada report test Mac end-to-end).
+- mix-audiobook #21 pakai model: ggml-medium.bin (whisper.cpp, ~/Dubbing/whisper-models/) +
+  supertonic3 (~/.cache/supertonic3/, 10 voice). Keduanya ready di Mac (inventaris model verified).
