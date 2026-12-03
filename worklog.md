@@ -8646,3 +8646,55 @@ Setelah user play MP4 di VLC, cek:
 - worklog.md: entry ini (render completion + metrics + pending VLC quality)
 
 Tunggu user VLC feedback → update status final (✅ Production / ⚠ needs fix / strategy adjust).
+
+---
+
+## 03 Dec 2026 (malam) — mix-audiobook-tui v0.5.2+v0.5.3: ✅ VLC VERIFIED → PRODUCTION
+
+### User VLC feedback (final verdict)
+User play MP4 di VLC, hasil:
+1. **v0.5.2 supertonic suara**: "sudah lumayan = fix split per kalimat work = di telinga user
+   terdengar lumayan natural" — sentence split per kalimat (47 chunk) + num2words angka
+   Indonesian CONFIRMED working. v0.5.1 problem "kurang natural + angka kurang aurat" teratasi.
+2. **v0.5.3 SRT**: "juga nyaman dibaca = whisper sukses" — SRT cue split word_3 (135→556 cues)
+   CONFIRMED working, subtitle tidak memenuhi layar, timing proportional nyaman dibaca.
+3. **Verdict**: "v0.5.3 = terverifikasi ok production"
+
+### Status final
+mix-audiobook-tui v0.5.3: 🔄 TEST IN PROGRESS — RENDER OK → **✅ Production**
+
+v0.5.2 + v0.5.3 keduanya production-ready:
+- v0.5.2: supertonic sentence split + num2words (suara lumayan natural)
+- v0.5.3: SRT cue split word_3 default (subtitle nyaman dibaca)
+
+### Production pipeline (audiobook Indonesia, confirmed working)
+```
+text/WAV + thumbnail
+    ↓
+supertonic (Mode A: text→WAV, sentence split per kalimat + num2words angka ID, 10 voice M1-M5/F1-F5)
+    ↓
+whisper-cli (WAV → SRT, 1 segment = 1 cue panjang)
+    ↓
+v0.5.3 SRT cue split (post-process, word_3 default, 135→556 cues, timing proportional)
+    ↓
+render MP4 (h264_videotoolbox, 1080x1920 vertical, burn subtitle libass + backsound + logo + loudnorm -16 LUFS)
+    ↓
+✅ MP4 audiobook production-ready (HP-friendly vertical, YouTube-ready)
+```
+
+### Metrics (bab v3-b065-suasana-gembira, voice M5, word_3)
+- Pipeline total: 9m39s (WAV gen + whisper SRT + split + render)
+- v0.5.2: 47 chunk kalimat (sentence split)
+- whisper SRT: 135 cues (154s audio)
+- v0.5.3 split: 135 → 556 cues (4.1x lebih pendek, avg 0.28s/cue)
+- Render: 13m2s video, 4m3s render (3.2x speed), 158.7 MB MP4
+
+### Update docs (status → ✅ Production)
+- AGENTS.md tabel #21 + Status section: 🔄 TEST IN PROGRESS — RENDER OK → ✅ Production
+  (VLC verified 03 Dec 2026, suara lumayan natural + SRT nyaman dibaca)
+- README.md tabel #21: same
+- scripts/README.md tabel #21: same
+- worklog.md: entry ini (VLC verified → production, final verdict)
+
+v0.5.2 + v0.5.3 keduanya production. mix-audiobook-tui siap pakai untuk audiobook
+Indonesia vertical YouTube-ready.
