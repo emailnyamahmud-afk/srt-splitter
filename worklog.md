@@ -8527,3 +8527,56 @@ User uji di Mac: download v0.5.3, test 1 bab, cek:
 2. Timing proportional OK (subtitle sync ±0.2s, acceptable)?
 3. Strategy lain (word_1/word_4/sentence) — mana paling pas untuk audiobook?
 4. --srt-cue-strategy CLI arg jalan (non-interaktif mode)?
+
+---
+
+## 03 Dec 2026 (malam) — mix-audiobook-tui v0.5.2+v0.5.3: user Mac test IN PROGRESS
+
+### User test running (bab v3-b065-suasana-gembira, judul "bersenjata" season-3)
+
+User jalankan v0.5.3 di Mac. Observasi dari output terminal (test masih berjalan):
+
+**Setup confirmed OK:**
+- `pip install num2words` → v0.5.14 install OK (pure Python, no heavy deps)
+- Banner tampil: "📚 Mix Audiobook TUI v0.5.3"
+- Step 4 prompt SRT cue strategy muncul: user pick "max 3 kata per cue (REKOMENDASI) ★"
+  → strategy word_3 aktif (v0.5.3 confirmed working)
+
+**v0.5.2 features confirmed active (dari output):**
+- "v0.5.2: angka dinormalisasi → words Indonesian (num2words lang=id)"
+  → normalize_numbers_id jalan (text mengandung angka, di-pre-convert ke words)
+- "v0.5.2: 47 chunk kalimat (max 300 char, crossfade 150ms)"
+  → chunk_sentences jalan: 47 chunk untuk 1 bab (vs v0.5.1 chunk_paragraphs 1500 char
+    yang akan jadi ~3-5 chunk saja). 47 chunk = kalimat-level split, prosody lebih natural.
+
+**Render parameters (user pick):**
+- Judul: bersenjata, season-3, bab tunggal v3-b065-suasana-gembira (144 bab di season-3)
+- Engine: supertonic, voice M5 (laki-laki)
+- SRT cue strategy: word_3 (default recommended)
+- Backsound: pentatonic_dawn.m4a, constant -18 dB
+- Logo: logo.png top-right opacity 100%
+- Mode A: .txt → supertonic WAV → whisper SRT → SRT split (word_3) → render
+
+**WAV generation in progress:**
+- [1/47] 11.7s, [2/47] 13.6s, [3/47] 21.4s, [4/47] 16.3s, [5/47] 10.6s, [6/47] 15.5s
+- Avg ~14.8s/chunk × 47 chunk = ETA ~12 menit untuk WAV gen (vs v0.5.1 ~3-5 chunk × lebih
+  lama per chunk karena paragraph 1500 char). Trade-off: lebih banyak chunk = lebih banyak
+  supertonic call, tapi prosody lebih natural per kalimat.
+- Setelah WAV: whisper SRT gen → SRT split (word_3) → render MP4 (burn subtitle + backsound
+  + logo + loudnorm -16 LUFS + h264_videotoolbox)
+
+### Pending VLC feedback (user akan kabari setelah render selesai)
+1. **v0.5.2 naturalness**: prosody lebih natural per kalimat (vs v0.5.1 flat 1500-char)?
+2. **v0.5.2 angka**: angka dibaca Indonesian native (bukan English convention)?
+   - "kurang aurat" teratasi?
+3. **v0.5.3 subtitle**: cue pendek (word_3) → subtitle tidak memenuhi layar?
+4. **v0.5.3 timing**: proportional timing OK (subtitle sync ±0.2s)?
+5. **Strategy choice**: word_3 pas untuk audiobook, atau word_4/sentence lebih baik?
+
+### Update docs (status UNTESTED → TEST IN PROGRESS)
+- AGENTS.md tabel #21 + Status section: ⚠ UNTESTED → 🔄 TEST IN PROGRESS
+- README.md tabel #21: ⚠ UNTESTED → 🔄 TEST IN PROGRESS
+- scripts/README.md tabel #21: ⚠ UNTESTED → 🔄 TEST IN PROGRESS
+- worklog.md: entry ini (observasi test in progress)
+
+Tunggu user VLC feedback → update status final (✅ Production / ⚠ needs fix).
