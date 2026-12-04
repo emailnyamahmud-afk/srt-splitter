@@ -1,7 +1,27 @@
 #!/usr/bin/env python3
-"""mix-audiobook-tui.py v0.5.3 — Audiobook MP4 generator (TUI #21)
+"""mix-audiobook-tui.py v0.5.4 — Audiobook MP4 generator (TUI #21)
 
 Text/WAV + thumbnail → MP4 dengan static image + burn subtitle + optional backsound + optional logo.
+
+v0.5.4 (04 Dec 2026) — FIX: Roman numeral normalization (angka Romawi dibaca huruf).
+  - User feedback: "pembacaan angka romawi masih aneh, angka I dibaca i (seharusnya satu),
+    angka II dibaca ii (seharusnya dua). apa yg salah? apa num2word bisa kita update?"
+  - Root cause: num2words TIDAK handle Roman input (AttributeError 'str_to_number' —
+    verified: num2words("I", lang='id') raises error). num2words cuma convert angka Arab
+    (int/float). Angka Romawi (I, II, III) adalah huruf → num2words lewati → supertonic
+    terima "I"/"II" sebagai huruf → dibaca "i"/"ii" (nama huruf).
+  - Fix: tambah Roman→int→words conversion di normalize_numbers_id (pre-process sebelum
+    num2words). BUKAN update num2words library (memang bukan fiturnya).
+  - 2 pattern Roman (v0.5.4):
+    * 0a. keyword+Roman: "Bab I" / "Chapter II" / "Volume III" / "Pasal IV" → "Bab satu" /
+      "Chapter dua" / "Volume tiga". Keyword: bab/chapter/bagian/section/pasal/volume/
+      jilid/season/musim/episode/seri/buku/book/novel/cerita/kisah/part (case-insensitive).
+      Roman UPPERCASE only (hindari false positive "mix", "lid", "div").
+    * 0b. heading marker: "I. " / "II) " di awal baris → "satu. " / "dua) " (outline format).
+  - Validasi canonical: _roman_to_int parse left-to-right (subtractive), re-convert int→Roman,
+    bandingkan dengan input. Reject non-standard ("ID", "IC", "VX") + range 1-3999.
+  - Pattern yg TIDAK dinormalisasi: Romawi tanpa keyword context (mis. "III" standalone di
+    prose — ambigu, bisa nama/abbrev). Hanya Romawi setelah keyword ATAU heading marker.
 
 v0.5.3 (03 Dec 2026) — NEW: SRT cue split — fix subtitle memenuhi layar saat cue panjang.
   - User feedback: "untuk generate subtitle (setelah wav ada) = sering cue panjang, sehingga
@@ -469,7 +489,7 @@ def clear_screen():
 
 def print_banner():
     print('╔' + '═' * 62 + '╗')
-    print('║  📚 Mix Audiobook TUI v0.5.3 — Audiobook MP4 generator        ║')
+    print('║  📚 Mix Audiobook TUI v0.5.4 — Audiobook MP4 generator        ║')
     print('║  text/WAV + thumbnail → MP4 + static img + sub + bg + logo     ║')
     print('║  TTS: supertonic (10 voice F1-F5/M1-M5) / edge-tts (online)    ║')
     print('╚' + '═' * 62 + '╝')
@@ -1061,6 +1081,51 @@ ID_ABBREVIATIONS = (
 )
 
 
+def _int_to_roman(n):
+    """Convert int (1-3999) → canonical Roman numeral string. '' if out of range.
+    v0.5.4: dipakai _roman_to_int untuk validate canonical (reject non-standard ID/IC/dll)."""
+    if not 1 <= n <= 3999:
+        return ''
+    M = ['', 'M', 'MM', 'MMM']
+    C = ['', 'C', 'CC', 'CCC', 'CD', 'D', 'DC', 'DCC', 'DCCC', 'CM']
+    X = ['', 'X', 'XX', 'XXX', 'XL', 'L', 'LX', 'LXX', 'LXXX', 'XC']
+    I = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX']
+    return M[n // 1000] + C[(n % 1000) // 100] + X[(n % 100) // 10] + I[n % 10]
+
+
+def _roman_to_int(s):
+    """Parse Roman numeral string → int (1-3999). None if invalid/non-canonical.
+
+    v0.5.4: num2words tidak handle Roman input (AttributeError 'str_to_number').
+    Pre-convert Roman→int sebelum num2words(int, lang='id').
+
+    Validasi canonical: parse left-to-right (subtractive), lalu re-convert int→Roman,
+    bandingkan dengan input. Reject non-standard ("ID", "IC", "VX" dll) + range 1-3999.
+    Case-insensitive input (uppercase internal).
+    """
+    if not s:
+        return None
+    s = s.upper()
+    if not all(c in 'MDCLXVI' for c in s):
+        return None
+    vals = {'M': 1000, 'D': 500, 'C': 100, 'L': 50, 'X': 10, 'V': 5, 'I': 1}
+    total = 0
+    prev = 0
+    for c in reversed(s):
+        cur = vals[c]
+        if cur < prev:
+            total -= cur
+        else:
+            total += cur
+        prev = cur
+    if not 1 <= total <= 3999:
+        return None
+    # Validate canonical: re-convert, must match input (reject ID, IC, VX, dll)
+    if _int_to_roman(total) != s:
+        return None
+    return total
+
+
 def normalize_numbers_id(text):
     """Convert angka di text → words Indonesian (bypass supertonic English convention).
 
@@ -1074,6 +1139,12 @@ def normalize_numbers_id(text):
     koma satu empat", ordinal "kelima", year "seribu sembilan ratus sembilan puluh".
 
     Pattern yg dinormalisasi (urutan PENTING — specific dulu, generic terakhir):
+      0a. Romawi (keyword+Roman): Bab I, Chapter II, Volume III, Pasal IV
+          → "Bab satu", "Chapter dua", "Volume tiga" (v0.5.4: num2words tidak handle
+          Roman, pre-convert Roman→int→words. Keyword: bab/chapter/bagian/section/
+          pasal/volume/jilid/season/musim/episode/seri/buku/book/novel/cerita/kisah/part)
+      0b. Romawi heading: "I. " / "II) " di awal baris → "satu. " / "dua) "
+          (outline/heading format, uppercase Roman only)
       1. Uang Rp    : Rp 50.000, Rp50.000      → "lima puluh ribu rupiah"
       2. Uang $     : $100, $50,5              → "seratus dolar", "lima puluh koma lima dolar"
       3. Persen     : 50%, 50,5%               → "lima puluh persen"
@@ -1086,14 +1157,51 @@ def normalize_numbers_id(text):
 
     Pattern yg TIDAK dinormalisasi (biarkan supertonic handle):
       - Tanggal 17/8/1945 (ambigu, split → salah konteks)
-      - Romawi III, IV (konteks-dependent)
       - Range 1945-2026 (bisa tahun/count)
+      - Romawi tanpa keyword context (mis. "III" standalone di prose — ambigu, bisa
+        nama/abbrev. Hanya Romawi setelah keyword chapter ATAU heading marker yg dinormalisasi.)
     """
     try:
         from num2words import num2words
     except ImportError:
         # num2words tidak terinstall → skip normalization (text as-is, fallback ke supertonic)
         return text
+
+    # 0a. Romawi setelah keyword chapter/volume: Bab I / Chapter II / Volume III / Pasal IV
+    #     v0.5.4: num2words tidak handle Roman input (AttributeError 'str_to_number').
+    #     Pre-convert Roman→int (validate canonical) → num2words(int, lang='id').
+    #     Uppercase Roman only (hindari false positive "mix", "lid", "div"). Keyword case-insensitive.
+    _CHAP_KW = (r'bab|chapter|bagian|section|pasal|volume|jilid|season|musim|episode|'
+                r'seri|buku|book|novel|cerita|kisah|part')
+
+    def _roman_kw(m):
+        kw, sep, roman = m.group(1), m.group(2), m.group(3)
+        val = _roman_to_int(roman)
+        if val is None:
+            return m.group(0)
+        try:
+            return kw + sep + num2words(val, lang='id')
+        except Exception:
+            return m.group(0)
+    # (?i:...) = IGNORECASE scoped ke keyword saja. Roman part [IVXLCDM] case-sensitive (uppercase).
+    text = re.sub(
+        r'(?i:\b(' + _CHAP_KW + r'))(\s+)([IVXLCDM]{1,10})\b',
+        _roman_kw, text)
+
+    # 0b. Romawi sebagai heading marker: "I. " / "II) " / "III. " di awal baris.
+    #     v0.5.4: Untuk outline/heading format. Uppercase Roman only, MULTILINE (^ = line start).
+    def _roman_heading(m):
+        roman, punct = m.group(1), m.group(2)
+        val = _roman_to_int(roman)
+        if val is None:
+            return m.group(0)
+        try:
+            return num2words(val, lang='id') + punct
+        except Exception:
+            return m.group(0)
+    text = re.sub(
+        r'^([IVXLCDM]{1,10})\s*([.)])',
+        _roman_heading, text, flags=re.MULTILINE)
 
     # 1. Uang Rp: Rp 50.000 / Rp50.000 / Rp.50.000
     def _rp(m):

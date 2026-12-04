@@ -8698,3 +8698,89 @@ render MP4 (h264_videotoolbox, 1080x1920 vertical, burn subtitle libass + backso
 
 v0.5.2 + v0.5.3 keduanya production. mix-audiobook-tui siap pakai untuk audiobook
 Indonesia vertical YouTube-ready.
+
+---
+
+## 04 Dec 2026 — mix-audiobook-tui v0.5.4: FIX Roman numeral normalize (Bab I dibaca i)
+
+### User report
+"num2word sudah di install, tapi pembacaan angka romawi masih aneh, angka I dibaca i
+(seharusnya satu), angka II dibaca ii (seharusnya dua). apa yg salah? apa num2word bisa
+kita update?"
+
+### Root cause (verified sandbox)
+num2words TIDAK handle Roman input:
+- `num2words("I", lang='id')` → AttributeError: 'Num2Word_ID' object has no attribute 'str_to_number'
+- `num2words("II", lang='id')` → same error
+- num2words cuma convert angka Arab (int/float): `num2words(1, lang='id')` = "satu", `num2words(2)` = "dua"
+- Angka Romawi (I, II, III) adalah HURUF, bukan digit → num2words lewati → supertonic terima
+  "I"/"II" sebagai huruf → dibaca "i"/"ii" (nama huruf)
+- BUKAN bug num2words — memang bukan fiturnya. Tidak bisa "update library" untuk ini.
+
+### Fix v0.5.4: Pre-convert Roman→int→words di normalize_numbers_id (sebelum num2words)
+
+**New helper functions (sebelum normalize_numbers_id):**
+1. `_int_to_roman(n)` — int (1-3999) → canonical Roman string. Dipakai untuk validate.
+2. `_roman_to_int(s)` — parse Roman string → int (1-3999). None if invalid/non-canonical.
+   - Parse left-to-right subtractive (M=1000, D=500, C=100, L=50, X=10, V=5, I=1)
+   - Canonical validate: re-convert int→Roman, bandingkan dengan input (reject "ID", "IC", "VX")
+   - Range 1-3999, case-insensitive input (uppercase internal)
+
+**New patterns di normalize_numbers_id (pattern 0a + 0b, sebelum Rp pattern #1):**
+- **0a. keyword+Roman**: `(?i:\b(bab|chapter|bagian|section|pasal|volume|jilid|season|musim|episode|seri|buku|book|novel|cerita|kisah|part))(\s+)([IVXLCDM]{1,10})\b`
+  - Keyword case-insensitive (Bab/bab/BAB), Roman UPPERCASE only
+  - "Bab I" → "Bab satu", "Chapter II" → "Chapter dua", "Volume III" → "Volume tiga"
+- **0b. heading marker**: `^([IVXLCDM]{1,10})\s*([.)])` (MULTILINE)
+  - "I. Pendahuluan" → "satu. Pendahuluan", "II) Metode" → "dua) Metode"
+  - Uppercase Roman only, line start + . atau ) punctuation
+
+**Design decisions:**
+- Uppercase Roman ONLY (hindari false positive kata umum lowercase):
+  - "di" (valid Roman 501, DI canonical matches) — sangat umum Indonesian preposition
+  - "mix" (1009), "lid", "div" — kata English
+  - User case = uppercase I/II → tertangani. Lowercase Roman rare di audiobook.
+- Keyword context required (pattern 0a) — "III" standalone di prose TIDAK convert
+  (bisa nama "Richard III", abbrev). Hanya Roman setelah keyword chapter ATAU heading marker.
+- Canonical validation — reject non-standard Roman ("ID", "IC", "VX", "IIII", "VV")
+
+### Test sandbox (test_v054_roman.py) — 6/6 passed, 60 ✓ markers
+- TEST 1: _roman_to_int valid Roman I→1, II→2, ... MMMCMXCIX→3999 (24 cases + 5 lowercase) ALL OK
+- TEST 2: reject non-standard ID/IC/VX/LC/DM/IIII/VV/XXXX/MMMM/AB/XYZ/''/123 — all None ✓
+- TEST 3: keyword+Roman — Bab I→Bab satu, Chapter II→Chapter dua, Volume III, Pasal V,
+  Bab X→Bab sepuluh, BAB III→BAB tiga, Musim I episode 1→Musim satu episode satu (Roman+Arabic both)
+- TEST 4: heading marker — "I. Pendahuluan\nII. Metode\nIII. Hasil\nIV. Kesimpulan" →
+  "satu. Pendahuluan\ndua. Metode\ntiga. Hasil\nempat. Kesimpulan" ✓
+- TEST 5: false positive guard — "novel ini menarik" (i di "ini" bukan Roman, word boundary),
+  "dia pergi III kali" (III standalone prose, no keyword), "Tolong MIX bahan" (MIX no keyword),
+  "Richard III king" (III no keyword) — ALL correctly NOT converted ✓
+- TEST 6: mixed regression — "Bab I tahun 1945 harga Rp 50.000 ke-5" → "Bab satu tahun
+  seribu sembilan ratus empat puluh lima harga lima puluh ribu rupiah kelima" — Roman +
+  Arab + Rp + ordinal all work together ✓
+
+### Trade-off
+- ✅ Fix "Bab I dibaca i" — Roman→words (Bab I→Bab satu)
+- ✅ Zero false positive on common words (di, mix, lid) — uppercase-only + keyword context
+- ✅ Reject non-standard Roman (ID, IC, VX) — canonical validation
+- ✅ Regression safe — pattern Arab/Rp/ordinal/persen tetap jalan (TEST 6)
+- ⚠️ Lowercase Roman "ii" NOT converted (by design — hindari "di"=501 false positive).
+  User case uppercase I/II tertangani. Kalau user report lowercase Roman, tambah targeted fix.
+- ⚠️ Roman standalone di prose (Richard III) NOT converted (ambigu, bisa nama). Hanya
+  keyword-context + heading-marker yg dinormalisasi.
+
+### Update (1 code + 1 test + 4 docs)
+- mix-audiobook-tui.py: v0.5.3 → v0.5.4
+  * Header docstring + banner v0.5.3→v0.5.4 + v0.5.4 changelog block
+  * New helpers: _int_to_roman(n), _roman_to_int(s) — sebelum normalize_numbers_id
+  * normalize_numbers_id: pattern 0a (keyword+Roman) + 0b (heading marker) di awal
+  * Docstring update: Romawi pindah dari "TIDAK dinormalisasi" → "dinormalisasi" (0a+0b)
+- scripts/test_v054_roman.py: test script (6 tests, 60 ✓ markers)
+- AGENTS.md: tabel #21 v0.5.3→v0.5.4 + Status section mix-audiobook entry (v0.5.4 detail)
+- scripts/README.md: tabel #21 + file list row v0.5.3→v0.5.4
+- README.md: root tabel #21 v0.5.3→v0.5.4
+- worklog.md: entry ini
+
+### Pending user retest Mac
+User download v0.5.4, test 1 bab dengan text mengandung "Bab I"/"Bab II", cek:
+1. "Bab I" dibaca "Bab satu" (bukan "Bab i")?
+2. "Bab II" dibaca "Bab dua" (bukan "Bab ii")?
+3. Regression: v0.5.2 (suara natural) + v0.5.3 (SRT nyaman) tetap OK?
