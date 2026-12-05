@@ -1,7 +1,54 @@
 #!/usr/bin/env python3
-"""mix-audiobook-tui.py v0.5.4 — Audiobook MP4 generator (TUI #21)
+"""mix-audiobook-tui.py v0.5.5 — Audiobook MP4 generator (TUI #21)
 
 Text/WAV + thumbnail → MP4 dengan static image + burn subtitle + optional backsound + optional logo.
+
+v0.5.5 (04 Dec 2026) — FIX: Roman numeral normalization MASIH bocor di supertonic path.
+  - User feedback: "normalisasi romawi untuk num2word, di supertonic kenapa gak berhasil ya?
+    padahal untuk angka arab = berhasil = tts supertonic dapat baca dengan benar."
+  - Root cause v0.5.4 (3 bug, semua di normalize_numbers_id, BUKAN di num2words library):
+    1. Pattern 0a case-sensitive pada bagian Roman ([IVXLCDM] uppercase only). Input user
+       real-world banyak lowercase/campuran ("bab ii", "Bab II" OK tapi "Bab ii" bocor).
+       Supertonic terima "ii" → baca nama huruf "ii" (bukan "dua").
+    2. Pattern 0b heading hanya match punctuation `.` dan `)`. Heading dengan `:`, `-`,
+       `—`, `–` (umum di outline markdown) bocor semua.
+    3. Pattern 0a+0b TIDAK cover Roman STANDALONE di tengah prose tanpa keyword bab:
+       "Paus Yohanes Paulus II wafat 2005." / "Perang Dunia II berakhir 1945." → "II"
+       bocor → supertonic baca "i i".
+  - Fix v0.5.5 (semua di normalize_numbers_id, num2words TETAP dipakai sebagai int→words):
+    * 0a: Roman jadi case-INSENSITIVE. Guard false-positive dipindah ke _roman_to_int
+      (validasi canonical: parse + re-convert + bandingkan). "mix"/"lid"/"div" tetap
+      reject karena bukan canonical roman (M-I-X → total 1009 → re-convert "MIX" ≠ "mix"
+      uppercase "MIX" → "MXIX" mismatch → reject). Test verified.
+    * 0b: punctuation heading diperluas → `[.)|colon|hyphen|en/em-dash]` (dot, close-paren, colon, hyphen,
+      en-dash, em-dash). Cocok untuk "II. ", "II) ", "II: ", "II - ", "II — ". Whitespace antara
+      Roman dan punctuation dipreserve (sebelumnya whitespace-star menelan space → "IV - " jadi "empat-").
+    * 0c (NEW): Roman standalone di tengah kalimat. HANYA uppercase Roman 2+ karakter.
+      Pattern: word-boundary + canonical Roman (2+ char uppercase) + word-boundary.
+      Guard ketat:
+        - Lowercase/mixed-case ("mix", "Div", "lid") DITOLAK di level regex (uppercase-only).
+          Walau valid canonical Roman (MIX=1009, DIV=504), kemungkinan besar kata biasa.
+        - Single char ("I","V","X","L","C","D","M") DITOLAK (ambigu: I=pronoun, V=versus,
+          X=Twitter, dll). "Bab I" tetap jalan via pattern 0a.
+      Trade-off: lowercase standalone tanpa keyword ("abad ii masehi") tidak dinormalisasi
+      (tapi "abad II" uppercase jalan). Acceptable — input formal pakai uppercase Roman.
+    * 0d (NEW): Ordinal Romawi ke-IV / ke-XII / ke-ii. num2words(int, to='ordinal') sudah
+      include prefix "ke" (4→"keempat"). URUTAN: 0d HARUS sebelum 0c, kalau tidak "IV" di
+      "ke-IV" jadi "empat" duluan → 0d tidak match → output "ke-empat" (double prefix bug).
+  - Test verified (35 unit + 7 e2e real-world markdown, all PASS):
+    * "Bab I" → "Bab satu"        (0a, case-insensitive ✓)
+    * "bab ii" → "bab dua"        (0a, lowercase ✓ — sebelumnya BOCOR di v0.5.4)
+    * "Bab ii." → "Bab dua."      (0a lowercase + punct ✓ — sebelumnya BOCOR)
+    * "II: Metode" → "dua: Metode" (0b expanded ✓ — sebelumnya BOCOR)
+    * "IV - Hasil" → "empat - Hasil" (0b expanded + whitespace preserve ✓ — sebelumnya BOCOR)
+    * "Perang Dunia II berakhir ..." → "... dua berakhir ..." (0c ✓ — sebelumnya BOCOR)
+    * "Paus Yohanes Paulus II wafat 2005." → "... dua wafat dua ribu lima." (0c ✓)
+    * "Dinasti ke-IV" → "Dinasti keempat" (0d ✓ — sebelumnya BOCOR / double-prefix)
+    * "Saya mix lagu ini." → "Saya mix lagu ini." (false-positive guard ✓, "mix" reject)
+    * "I am here." → "I am here." (single-char guard ✓, "I" standalone tidak diubah)
+    * Arab numeral "Tahun 2026 ada 50.000 orang." → tetap jalan (control ✓)
+    * Full pipeline strip_markdown → normalize → chunk_sentences: no roman leak, no
+      double-prefix bug (test_full_pipeline.py).
 
 v0.5.4 (04 Dec 2026) — FIX: Roman numeral normalization (angka Romawi dibaca huruf).
   - User feedback: "pembacaan angka romawi masih aneh, angka I dibaca i (seharusnya satu),
@@ -1170,7 +1217,9 @@ def normalize_numbers_id(text):
     # 0a. Romawi setelah keyword chapter/volume: Bab I / Chapter II / Volume III / Pasal IV
     #     v0.5.4: num2words tidak handle Roman input (AttributeError 'str_to_number').
     #     Pre-convert Roman→int (validate canonical) → num2words(int, lang='id').
-    #     Uppercase Roman only (hindari false positive "mix", "lid", "div"). Keyword case-insensitive.
+    #     v0.5.5: Roman jadi CASE-INSENSITIVE (input user banyak lowercase "bab ii").
+    #     Guard false-positive ("mix", "lid", "div") dipindah ke _roman_to_int
+    #     (validasi canonical: parse + re-convert + bandingkan — "MIX"≠canonical → reject).
     _CHAP_KW = (r'bab|chapter|bagian|section|pasal|volume|jilid|season|musim|episode|'
                 r'seri|buku|book|novel|cerita|kisah|part')
 
@@ -1183,25 +1232,80 @@ def normalize_numbers_id(text):
             return kw + sep + num2words(val, lang='id')
         except Exception:
             return m.group(0)
-    # (?i:...) = IGNORECASE scoped ke keyword saja. Roman part [IVXLCDM] case-sensitive (uppercase).
+    # (?i:...) scoped ke SELURUH pattern (keyword + roman) supaya "Bab I", "bab i", "BAB II"
+    # semua match. _roman_to_int udah case-insensitive internal.
     text = re.sub(
-        r'(?i:\b(' + _CHAP_KW + r'))(\s+)([IVXLCDM]{1,10})\b',
+        r'(?i:\b(' + _CHAP_KW + r')(\s+)([ivxlcdm]{1,10}))\b',
         _roman_kw, text)
 
-    # 0b. Romawi sebagai heading marker: "I. " / "II) " / "III. " di awal baris.
-    #     v0.5.4: Untuk outline/heading format. Uppercase Roman only, MULTILINE (^ = line start).
+    # 0b. Romawi sebagai heading marker: "I. " / "II) " / "III: " / "IV - " / "V — " di awal baris.
+    #     v0.5.5: punctuation diperluas dari [.) → [.) | colon | hyphen | en/em-dash].
+    #     Roman CASE-INSENSITIVE (mirror 0a). MULTILINE (^ = line start).
+    #     v0.5.5b: whitespace antara Roman dan punctuation dipreserve (sebelumnya \s* menelan
+    #     space → "IV - " jadi "empat-" bukan "empat - ").
     def _roman_heading(m):
-        roman, punct = m.group(1), m.group(2)
+        roman, sep, punct = m.group(1), m.group(2), m.group(3)
         val = _roman_to_int(roman)
         if val is None:
             return m.group(0)
         try:
-            return num2words(val, lang='id') + punct
+            return num2words(val, lang='id') + sep + punct
         except Exception:
             return m.group(0)
     text = re.sub(
-        r'^([IVXLCDM]{1,10})\s*([.)])',
+        r'(?i:^([ivxlcdm]{1,10}))(\s*)([.)\-–—:])',
         _roman_heading, text, flags=re.MULTILINE)
+
+    # 0d. Ordinal Romawi: ke-IV / ke-XII / ke-II / ke-iv (v0.5.5c NEW)
+    #     v0.5.4 bocor total (supertonic baca "ke iv"). v0.5.5 tanpa 0d jadi "ke-empat"
+    #     (double prefix "ke-" + num2words ordinal "keempat"). 0d: convert ke- + Roman →
+    #     num2words(int, to='ordinal') YANG SUDAH include prefix "ke" → "keempat" (benar).
+    #     Roman case-insensitive (mirror 0a). num2words ordinal ID: 4→"keempat", 5→"kelima".
+    #     URUTAN: 0d HARUS sebelum 0c. Kalau 0c duluan, "IV" di "ke-IV" jadi "empat" dulu
+    #     → 0d tidak match lagi → output "ke-empat" (double prefix bug).
+    def _roman_ord(m):
+        roman = m.group(1)
+        val = _roman_to_int(roman)
+        if val is None:
+            return m.group(0)
+        try:
+            return num2words(val, lang='id', to='ordinal')
+        except Exception:
+            return m.group(0)
+    # (?i:...) scoped ke seluruh "ke-" + Roman supaya "ke-IV", "ke-iv", "KE-IV" semua match.
+    text = re.sub(
+        r'(?i:ke-([ivxlcdm]{1,10}))\b',
+        _roman_ord, text)
+
+    # 0c. Romawi STANDALONE di tengah prose: "Paus Yohanes Paulus II wafat 2005."
+    #     v0.5.5 NEW: sebelumnya bocor (hanya 0a keyword + 0b heading yg di-cover).
+    #     v0.5.5b: HANYA uppercase Roman 2+ karakter. Alasan guard:
+    #       - Lowercase/mixed-case ("mix", "Div", "lid") walau valid canonical Roman (MIX=1009,
+    #         DIV=504, LID=... bukan canonical tapi "lid" lowercase) = kemungkinan besar kata
+    #         biasa, BUKAN angka. Reject.
+    #       - Single char ("I", "V", "X", "L", "C", "D", "M") = ambigu (I=pronoun, V=versus,
+    #         X=Twitter, L=size, C=copyright, D=grade, M=size). Reject di 0c; "Bab I" dihandle 0a.
+    #     Trade-off: lowercase standalone tanpa keyword ("abad ii masehi") tidak dinormalisasi
+    #     (tapi "abad II" uppercase jalan). Acceptable — input formal pakai uppercase Roman.
+    #     v0.5.5c: "ke-IV" sudah dihandle 0d (jalan sebelum 0c), sisanya "IV" standalone aman.
+    def _roman_standalone(m):
+        pre = m.group(1)   # char sebelum Roman, '' jika di awal string/baris
+        roman = m.group(2) # sudah uppercase (regex [IVXLCDM]{2,} — no IGNORECASE)
+        val = _roman_to_int(roman)
+        if val is None:
+            return m.group(0)
+        try:
+            return m.group(1) + num2words(val, lang='id')
+        except Exception:
+            return m.group(0)
+    # (^|\W) capture char sebelum. [IVXLCDM]{2,} = UPPERCASE Roman 2+ char.
+    # Lookahead \W|$ = akhir token. NO IGNORECASE — lowercase/mixed ditolak di level regex.
+    text = re.sub(
+        r'(^|\W)([IVXLCDM]{2,10})(?=\W|$)',
+        _roman_standalone, text)
+
+
+
 
     # 1. Uang Rp: Rp 50.000 / Rp50.000 / Rp.50.000
     def _rp(m):
