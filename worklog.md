@@ -8877,3 +8877,55 @@ Jalankan matrix test di Mac (model cached, venv ada):
   python3 test-omnivoice-clone-matrix.py /path/ref.wav "transkrip exact ref"
   → dengar 6 folder (open -R omnivoice-matrix) → verdict per config (konsisten? coherent? mirip ref?)
 AI fix lanjutan berdasarkan verdict (diagnosis tree di header script).
+
+## 17 Dec 2026 — omnivoice v0.7.2: MATRIX DONE — ROOT CAUSE = num_step=16, FIX default 32
+
+### Matrix test result (user Mac M1 MPS, ref=reff_laki_id.wav 11s + reff_laki_id.txt auto-load)
+
+| Config | pos_temp | guid | step | ref | Verdict user |
+|---|---|---|---|---|---|
+| A_ref_default32 | 5.0 | 2.0 | 32 | user 24k | bagus, tapi kadang lambat |
+| B_ref_pos0_32 | 0.0 | 2.0 | 32 | user 24k | bagus, mirip reff audio |
+| C_ref_v07_32 | 0.0 | 3.0 | 32 | user 24k | bagus, mirip reff, intonasi bagus ★ |
+| D_ref_v07_16 | 0.0 | 3.0 | 16 | user 24k | **intonasi kacau, lebay** |
+| E_seed_pos0_32 | 0.0 | 2.0 | 32 | AUTO-seed | suara perempuan, intonasi cepat |
+| F_seed_pos5_32 | 5.0 | 2.0 | 32 | AUTO-seed | suara perempuan, intonasi jauh lebih cepat |
+
+Timing: A 294s / B 262s / C 245s / D 120s / E 180s / F 181s (5 cue pendek per config).
+
+### Diagnosis
+1. **C vs D = pasangan bukti sempurna** (identik kecuali num_step): 32 bagus, 16 kacau
+   → ROOT CAUSE 'berantakan/intonasi kacau' = num_step=16. BUKAN guidance=3.0, BUKAN
+   pos_temp=0, BUKAN ref audio user (11s OK setelah preprocess 24k mono v0.7.1), BUKAN
+   language/id, BUKAN voice_clone_prompt encode-once.
+2. pos_temp=5.0 → prosodi acak (A "kadang lambat", F "jauh lebih cepat") → tetap 0.
+3. guidance=3.0 di step=32 bagus (C dapat pujian intonasi) → tetap 3.0.
+4. E/F female = auto-seed kebetulan generate female voice (by design — control group
+   prosodi, bukan kegagalan clone).
+5. Insight meta: v0.7 "berantakan" bukan 1 penyebab — (a) num_step=16 = intonasi kacau,
+   (b) 4 round eksperimen v0.6.2+ TIDAK PERNAH menguji params baru karena bug cache key
+   (v0.7.1 fix) → semua "fix" hasil identik dgn cache lama.
+
+### FIX v0.7.2 (scripts/omnivoice-tts-tui.py)
+1. NUM_STEP default 16 → 32 (env override tetap ada). Catatan sejarah: user request
+   22 Nov 2026 "jangan 32, pake 16 saja" (optimasi speed) — DIBATALKAN dgn bukti audio
+   matrix (16 = intonasi kacau). Trade-off ~2x lambat diterima: kualitas > kecepatan
+   (kalau butuh cepat pakai supertonic #20 RTF 0.012).
+2. Estimasi waktu diperbaiki dgn data matrix: per_generate 5s→40s (MPS, step=32) /
+   120s (CPU); pass2_ratio 0.8→0 (outdated v0.4 — smart_fit v0.5+ pakai time_stretch,
+   tidak nambah generate).
+3. Docstring + banner + env hint diperbarui (hint: OMNIVOICE_NUM_STEP=16 = cepat tapi
+   kacau; 24 = middle-ground belum dites).
+4. Cache: key include num_step (sejak v0.4) → ganti default auto-bypass cache lama,
+   tidak perlu rm -rf manual.
+
+### Config juara (C): num_step=32, pos_temp=0.0, class_temp=0.0, guidance=3.0,
+### ref user 24kHz mono preprocessed, language='id', voice_clone_prompt encode-once.
+
+### STATUS
+Experimental PENDING user test: 1 SRT pendek di Mac dgn reff_laki_id.wav → VLC.
+Production tetap supertonic #20. OmniVoice niche: cloning voice spesifik (suara sendiri).
+
+### Files
+- scripts/omnivoice-tts-tui.py (v0.7.1 → v0.7.2)
+- AGENTS.md / PROJECT_RULES.md / scripts/README.md / worklog.md

@@ -9,6 +9,39 @@ omnivoice-tts-tui.py v0.7.1 — TTS LOKAL (offline) via OmniVoice (k2-fsa)
    Pakai supertonic-tts-tui (TUI #20) untuk production — deterministic voices,
    no drift, ~100x faster. Script tetap di repo untuk referensi/eksperimen.
 
+v0.7.2 (17 Dec 2026) — FIX ROOT CAUSE via matrix verdict: num_step 16 → 32:
+  - MATRIX TEST RESULT (user Mac M1 MPS, ref=reff_laki_id.wav 11s + txt auto-load,
+    6 config × 5 cue Indonesia, ~21 menit total — scripts/test-omnivoice-clone-matrix.py):
+      A_ref_default32 (pos_temp=5.0, guid=2.0, step=32) : "bagus, tapi kadang lambat"
+      B_ref_pos0_32   (pos_temp=0.0, guid=2.0, step=32) : "bagus, mirip reff audio"
+      C_ref_v07_32    (pos_temp=0.0, guid=3.0, step=32) : "bagus, mirip audio reff, intonasi bagus"
+      D_ref_v07_16    (pos_temp=0.0, guid=3.0, step=16) : "intonasi kacau, lebay"
+      E_seed_pos0_32  (AUTO-seed clone)                 : "suara perempuan, intonasi cepat" (by design — seed kebetulan female)
+      F_seed_pos5_32  (AUTO-seed, pos_temp=5.0)         : "suara perempuan, intonasi jauh lebih cepat"
+  - DIAGNOSIS (C vs D = pasangan bukti sempurna — IDENTIK kecuali num_step):
+      * ROOT CAUSE 'berantakan/intonasi kacau' = num_step=16, BUKAN guidance=3.0,
+        BUKAN pos_temp=0, BUKAN ref audio user, BUKAN language/id.
+      * pos_temp=5.0 → prosodi acak (A "kadang lambat", F "jauh lebih cepat") →
+        tetap 0.0. guidance=3.0 di step=32 malah dapat pujian intonasi → tetap 3.0.
+        Ref user 11s (sedikit di atas optimal 3-10s) + txt benar → clone OK →
+        ref source TIDAK masalah setelah preprocess 24k mono (v0.7.1 fix).
+      * E/F female = auto-seed kebetulan generate voice female (by design, bukan
+        kegagalan clone — E/F hanya control group prosodi).
+  - FIX: NUM_STEP default 16 → 32 (override tetap bisa via OMNIVOICE_NUM_STEP).
+    Trade-off: ~2x lebih lambat (matrix: D 120s vs C 245s untuk 5 cue pendek di
+    M1 MPS). Diabui — kualitas > kecepatan; kalau butuh cepat pakai supertonic #20
+    (RTF 0.012 vs OmniVoice ~7.9 MPS). Catatan sejarah: user request 22 Nov 2026
+    "jangan 32, pake 16 saja" (konteks: optimasi speed) — verdict matrix 17 Dec
+    membatalkan pilihan itu dgn bukti audio: 16 = intonasi kacau.
+  - ESTIMASI WAKTU diperbaiki (data matrix, bukan tebakan v0.4):
+      per_generate: 5s → 40s (MPS, step=32, cue 3-5s; matrix C = 245s/5 cue)
+      pass2_ratio: 0.8 → 0.0 (smart_fit v0.5+ pakai time_stretch, BUKAN pass-2
+      generate — ratio 0.8 adalah sisa data v0.4 yang outdated).
+  - CACHE: compute_cache_key include num_step (sejak v0.4) → key berubah otomatis
+    → cache lama (step=16) auto-bypass, TIDAK perlu rm -rf manual.
+  - STATUS: PENDING user test 1 SRT pendek di Mac (dengan reff_laki_id.wav) →
+    kalau VLC OK → upgrade masih experimental; production tetap supertonic #20.
+
 v0.7.1 (17 Dec 2026) — DIAGNOSIS ROUND: root cause analysis "ref clone BERANTAKAN":
   - USER VERDICT v0.7 (23 Nov 2026): "ref clone BERANTAKAN, v0.7 fix 3 lapis
     (encode-once + pos_temp=0 + guidance=3 + seed) TIDAK solve drift. Output audio
@@ -398,7 +431,7 @@ from pathlib import Path
 # ============================================================
 # Version
 # ============================================================
-VERSION = 'v0.7.1'  # diagnosis round: cache key clone params + ref preprocess 24k mono + warning 3-10s + matrix test
+VERSION = 'v0.7.2'  # FIX root cause matrix verdict: num_step 16 → 32 (D kacau vs C bagus = bukti)
 
 # ============================================================
 # Dependency check
@@ -612,7 +645,13 @@ SEED = int(os.environ.get('OMNIVOICE_SEED', '42'))
 #     OMNIVOICE_NUM_STEP=16     (default v0.5; 32 = stabil tapi 2x lambat)
 #     OMNIVOICE_POS_TEMP=5.0    (default OmniVoice; v0.4 pakai 0.0 tapi tidak efektif)
 #     OMNIVOICE_GUIDANCE=2.0    (default OmniVoice; v0.4 pakai 3.0 tapi tidak efektif)
-NUM_STEP = int(os.environ.get('OMNIVOICE_NUM_STEP', '16'))                # v0.5: 32 → 16 (2x cepat)
+#   v0.7.2 OVERRIDE: default kembali 32 — MATRIX VERDICT 17 Dec 2026 (bukti C vs D):
+#     C (step=32, pos_temp=0, guid=3.0) = "bagus, mirip reff, intonasi bagus"
+#     D (step=16, IDENTIK kecuali step) = "intonasi kacau, lebay"
+#     → num_step=16 = ROOT CAUSE 'intonasi kacau' (bukan guidance, bukan ref).
+#     Trade-off speed diabui: kualitas > kecepatan (RTF OmniVoice sudah jauh di
+#     bawah supertonic #20 — kalau butuh cepat, pakai supertonic, bukan step=16).
+NUM_STEP = int(os.environ.get('OMNIVOICE_NUM_STEP', '32'))                # v0.7.2: 16 → 32 (matrix verdict: 16 = intonasi kacau)
 POSITION_TEMPERATURE = float(os.environ.get('OMNIVOICE_POS_TEMP', '5.0'))  # v0.5: kembali ke default OmniVoice
 CLASS_TEMPERATURE = float(os.environ.get('OMNIVOICE_CLASS_TEMP', '0.0'))  # default OmniVoice (greedy)
 GUIDANCE_SCALE = float(os.environ.get('OMNIVOICE_GUIDANCE', '2.0'))       # v0.5: kembali ke default OmniVoice
@@ -1201,7 +1240,7 @@ def generate_cue_audio(text, model, voice_config, speed=1.0, target_sr=OUTPUT_SA
     kalau perlu debug).
 
     speed: >1.0 faster (mirror piper length_scale inverse).
-    num_step: v0.5 default 16 (official 2x cepat, README sanclip).
+    num_step: v0.7.2 default 32 (matrix verdict 17 Dec 2026: 16 = intonasi kacau, lebay).
     """
     # Seed hanya untuk mode yang butuh reproducibility (design/clone).
     # v0.5: Auto Voice mode SKIP seed — random voice per cue BY DESIGN.
@@ -1229,7 +1268,8 @@ def generate_cue_audio(text, model, voice_config, speed=1.0, target_sr=OUTPUT_SA
     kwargs = {
         'text': text,
         'speed': speed,
-        # v0.5: num_step=16 (default v0.5, 2x cepat dari 32). Override via env.
+        # v0.7.2: num_step=32 default (matrix verdict 17 Dec 2026: 16 = intonasi
+        # kacau, C vs D bukti). Override via env.
         # pos_temp/guidance kembali default OmniVoice (5.0/2.0) — v0.4 override
         # TIDAK efektif fix drift, jadi kembalikan ke default resmi.
         'num_step': NUM_STEP,
@@ -1500,12 +1540,12 @@ def print_banner():
     gpu_label, has_mps = get_gpu_status()
     gpu_line = f'GPU: {gpu_label}'
     print('╔' + '═' * 64 + '╗')
-    print('║  🗣️  OmniVoice TTS TUI v0.7.1 — REF CLONE ONLY (diagnosis)      ║')
+    print('║  🗣️  OmniVoice TTS TUI v0.7.2 — REF CLONE ONLY (FIX step=32)    ║')
     print('║' + ' ' * 64 + '║')
     print(f'║  Backend : OmniVoice 0.6B + {gpu_line:<37}║')
     print('║  Pattern : piper-tts-tui v0.2 algoritma + omnivoice engine     ║')
-    print('║  v0.7.1  : cache key fix + ref preprocess 24kHz mono 3-10s     ║')
-    print('║  ⚠ STILL DEPRECATED — jalankan test-omnivoice-clone-matrix.py ║')
+    print('║  v0.7.2  : num_step 16→32 (matrix: 16 = intonasi kacau)        ║')
+    print('║  ⚠ STILL EXPERIMENTAL — supertonic #20 tetap production      ║')
     print('╚' + '═' * 64 + '╝')
     if not has_mps:
         print()
@@ -1966,18 +2006,17 @@ def main_srt():
     print(f'  ✓ Model loaded ({load_time:.1f}s), EP: {ep_label}')
     print()
 
-    # Estimasi waktu — VERIFIED dari real test 22 Nov 2026:
-    #   SRT 1m27s (39 cue) → generate 5m33s = 333s
-    #   Per cue (pass 1 + pass 2): 333/39 = 8.5s (smart_fit ON, ~80% cue pass 2)
-    #   Per generate: ~5s (test2.py: 11-12s untuk text 5 detik, cue biasanya 2-3s)
-    #
-    # Rumus: cues × per_generate × (1 + pass2_ratio if smart_fit)
-    #   - per_generate: 5s di MPS Mac M1 (RTF ~2.0 untuk text 2-3 detik)
-    #   - pass2_ratio: 0.8 (80% cue butuh speedup, verified dari 70 NPY / 39 cue)
+    # Estimasi waktu — VERIFIED dari matrix test 17 Dec 2026 (step=32, M1 MPS):
+    #   C_ref_v07_32: 5 cue (3.5-4.6s audio) = 245s → ~49s per generate
+    #   E/F (seed, 2.8-3.4s audio)   = ~36s per generate
+    #   D_ref_v07_16 (step=16)       = 120s/5 → ~24s per generate (2x lebih cepat, kualitas kacau)
+    # Rumus: cues × per_generate (smart_fit TIDAK nambah generate — v0.5+
+    # pakai time_stretch per-cue yang gratis dibanding diffusion step=32).
+    # (Data lama 22 Nov 2026 per_generate=5s / pass2_ratio=0.8 = era Auto Voice
+    # step=16 + pass-2 generate — OUTDATED, dihapus v0.7.2.)
     gpu_label, has_mps = get_gpu_status()
-    per_generate = 5.0 if has_mps else 15.0  # detik per generate call
-    pass2_ratio = 0.8 if smart_fit else 0.0  # 80% cue butuh pass 2
-    est_total_sec = len(entries) * per_generate * (1 + pass2_ratio)
+    per_generate = 40.0 if has_mps else 120.0  # detik per generate call (step=32, cue 3-5s)
+    est_total_sec = len(entries) * per_generate
 
     print('═' * 64)
     print('📋 Ringkasan:')
@@ -2008,7 +2047,7 @@ def main_srt():
     print('  Smart Fit pakai time_stretch (1x generate per cue, audio di-stretch).')
     print()
     print('  Override env (opsional):')
-    print('    OMNIVOICE_NUM_STEP=32        (stabil, 2x lebih lambat)')
+    print('    OMNIVOICE_NUM_STEP=16        (cepat, intonasi kacau — matrix D; 24 = middle-ground)')
     print('    OMNIVOICE_SEED=123           (reproducibility)')
     print('    OMNIVOICE_CLONE_POS_TEMP=0.0 (clone greedy lock; 1.0 = slight variation)')
     print('    OMNIVOICE_CLONE_GUIDANCE=3.0 (tighter CFG to ref; 4.0 = very tight)')
