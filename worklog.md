@@ -8784,3 +8784,96 @@ User download v0.5.4, test 1 bab dengan text mengandung "Bab I"/"Bab II", cek:
 1. "Bab I" dibaca "Bab satu" (bukan "Bab i")?
 2. "Bab II" dibaca "Bab dua" (bukan "Bab ii")?
 3. Regression: v0.5.2 (suara natural) + v0.5.3 (SRT nyaman) tetap OK?
+
+---
+
+## 17 Dec 2026 — omnivoice-tts-tui v0.7.1: DIAGNOSIS ROUND (root cause 'ref clone BERANTAKAN')
+
+### Konteks
+User: "baca dokumentasi di project agar ai gak amnesia dan baca omnivoice-tts-tui.py —
+kita akan diskusi dan fix mengenai problem yg ada di omnivoice-tts-tui.py".
+
+OmniVoice status: ❌ DEPRECATED sejak 23 Nov 2026 (v0.7 verdict: "ref clone BERANTAKAN,
+fix 3 lapis encode-once+pos_temp=0+guidance=3+seed TIDAK solve drift. Output audio
+berantakan, ref WAV gak fungsi"). Supertonic #20 = production (deterministic, no cloning).
+
+### Proses (anti-amnesia protocol diikuti)
+1. Sync git (origin ahead: user commit `5516623 v.5.5` = mix-audiobook v0.5.5 edit sendiri)
+2. Baca PROJECT_RULES.md + scripts/config.py + struktur + changelog omnivoice v0.4→v0.7
+3. Baca core code: generate_cue_audio, compute_cache_key, smart_fit_cue, select_voice,
+   main_srt (encode + cue loop), load_omnivoice_model, normalize_tts_text
+4. Fetch docs resmi k2-fsa/OmniVoice (README + docs/generation-parameters.md)
+
+### Key findings docs resmi (17 Dec 2026)
+1. "The model is primarily trained on the voice cloning task, so voice cloning is the
+   most stable mode." → clone SEHARUSNYA stable. Berantakan = variabel di luar path resmi.
+2. position_temperature = "Temperature for mask-position selection. 0 = greedy
+   (deterministic)". class_temperature default SUDAH 0.0. → pos_temp=0 + class_temp=0
+   (v0.7 config) = FULL deterministic → drift antar cue dgn prompt sama = mustahil kalau
+   voice embedding valid. Berantakan → embedding-nya korup, bukan sampling randomness.
+3. Ref duration optimal: "Use a 3–10 seconds reference audio clip. Longer audio slows
+   down inference and may degrade cloning quality." → TUI v0.7 warning 3-25s SALAH.
+4. NO seed param di API resmi — determinism lewat temperature saja (torch.manual_seed
+   mempengaruhi sampling stokastik pos_temp=5.0 configs).
+
+### DIFERENSIAL v0.6.1 vs v0.7 (kunci diagnosis)
+- v0.6.1: clone dari seed.wav MODEL-GENERATED (Auto Voice ID, in-distribution 24kHz
+  mono) + pos_temp=5.0 + re-encode per cue → audio COHERENT tapi voice drift per cue
+  ("laki-laki, tua, muda, anak kecil") + 12x slow.
+- v0.7: clone dari USER REF WAV (format bebas: 44.1/48kHz stereo? MP3 convert?) +
+  voice_clone_prompt encode-once + pos_temp=0 + guid=3.0 → BERANTAKAN TOTAL.
+- → ref source = kandidat root cause #1 (user ref OOD untuk voice tokenizer).
+  Kandidat #2: guidance=3.0 non-default (docs tidak jelaskan efek). Kandidat #3:
+  num_step=16 (quality trade-off vs default 32).
+- COMBO yang NEVER TESTED: seed.wav (in-distribution) + pos_temp=0 + encode-once.
+  v0.6.1 pakai seed tapi pos_temp=5.0 + re-encode per cue; v0.7 pakai pos_temp=0 tapi
+  user ref. Matrix test menutup gap ini (config E).
+
+### BUG PASTI yang ditemukan + FIXED v0.7.1
+1. **compute_cache_key clone params mismatch**: clone mode generate pakai
+   CLONE_POSITION_TEMPERATURE (0.0) + CLONE_GUIDANCE_SCALE (3.0), tapi cache key hash
+   GLOBAL POSITION_TEMPERATURE (5.0) + GUIDANCE_SCALE (2.0) → ganti env
+   OMNIVOICE_CLONE_* TIDAK bypass cache → stale NPY dipakai ulang → SEMUA eksperimen
+   decode params v0.6.2+ hasil identik dgn cache lama! Fix: hash params aktual per mode.
+2. **Ref audio TIDAK di-preprocess**: v0.7 langsung encode user ref mentah (format
+   bebas) via create_voice_clone_prompt. Fix: prepare_ref_audio_24k() — mixdown mono +
+   resample 24kHz + trim silence + PCM_16, stable cross-run via md5 name. Cache tag
+   bump 'v05_timestretch' → 'v071_ref24k' (auto-bypass cache lama).
+3. **Duration warning 3-25s → 3-10s** (README optimal, kutipan degrade quality).
+
+### Tool baru: scripts/test-omnivoice-clone-matrix.py
+AB test 6 config × 5 cue Indonesia (beda panjang 2-6s), jalan di Mac (model cached):
+- A_ref_default32: user ref 24k + pos_temp=5.0 guid=2.0 step=32 (DOCS DEFAULT)
+- B_ref_pos0_32:   user ref 24k + pos_temp=0.0 guid=2.0 step=32 (isolate pos_temp)
+- C_ref_v07_32:    user ref 24k + pos_temp=0.0 guid=3.0 step=32 (v0.7 params, step naik)
+- D_ref_v07_16:    user ref 24k + pos_temp=0.0 guid=3.0 step=16 (v0.7 EXACT, baseline buruk)
+- E_seed_pos0_32:  AUTO seed → clone + pos_temp=0.0 guid=2.0 step=32 (in-distribution ref)
+- F_seed_pos5_32:  AUTO seed → clone + pos_temp=5.0 guid=2.0 step=32 (= v0.6.1, encode-once)
+Output: ~/cwd/omnivoice-matrix/<CONFIG>/cue-N.wav + diagnosis tree di header script.
+Usage: python3 test-omnivoice-clone-matrix.py /path/ref.wav "transkrip exact"
+
+Diagnosis tree:
+- A bagus + B bagus + C/D buruk → guidance=3.0 penyebab
+- A bagus + B/C/D buruk → pos_temp=0 penyebab (greedy degenerate)
+- D buruk + C bagus → num_step=16 penyebab
+- E/F bagus + A-D buruk → REF USER bermasalah (format/kualitas/OOD) → seed mode
+- semua buruk → OmniVoice clone ID = fundamental limitasi → close eksperimen
+
+### Sandbox test: INFEASIBLE
+pip install omnivoice → deps torch+CUDA ~5GB → disk penuh (9.9GB rootfs, model 3.27GB
+ekstra). Cleanup pip cache recovery 2.7GB — tetap tidak cukup. Matrix test WAJIB di Mac.
+
+### Files changed
+- scripts/omnivoice-tts-tui.py: v0.7 → v0.7.1 (3 fix + changelog v0.7.1 + banner)
+- scripts/test-omnivoice-clone-matrix.py: NEW (diagnostic tool)
+- AGENTS.md: Status section omnivoice entry (v0.7.1 diagnosis round detail)
+- PROJECT_RULES.md: omnivoice rule (v0.7.1 + matrix WAJIB sebelum fix baru)
+- scripts/README.md: eksperimen note (v0.7.1)
+- worklog.md: entry ini
+
+### PENDING user action
+Jalankan matrix test di Mac (model cached, venv ada):
+  cd ~/Dubbing && source venv/bin/activate
+  python3 test-omnivoice-clone-matrix.py /path/ref.wav "transkrip exact ref"
+  → dengar 6 folder (open -R omnivoice-matrix) → verdict per config (konsisten? coherent? mirip ref?)
+AI fix lanjutan berdasarkan verdict (diagnosis tree di header script).

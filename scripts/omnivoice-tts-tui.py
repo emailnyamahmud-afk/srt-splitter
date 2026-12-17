@@ -1,17 +1,70 @@
 #!/usr/bin/env python3
 """
-omnivoice-tts-tui.py v0.7 — TTS LOKAL (offline) via OmniVoice (k2-fsa)
+omnivoice-tts-tui.py v0.7.1 — TTS LOKAL (offline) via OmniVoice (k2-fsa)
 
-⚠ DEPRECATED (23 Nov 2026) — ref clone BERANTAKAN per user VLC test.
-   v0.7 fix 3 lapis (encode-once + pos_temp=0 + guidance=3 + seed) TIDAK solve
-   drift. Output audio berantakan, ref WAV gak fungsi. Pakai supertonic-tts-tui
-   v0.1 (TUI #20) sebagai pengganti — deterministic fixed voices, no drift,
-   ~100x faster. Script tetap di repo untuk referensi, JANGAN pakai production.
+⚠ STILL DEPRECATED (17 Dec 2026) — ref clone BERANTAKAN per user VLC test v0.7.
+   v0.7.1 = diagnosis round: fix 3 bug pasti + pre-process ref 24kHz mono +
+   duration warning 3-10s (README optimal) + test-omnivoice-clone-matrix.py
+   (AB test 6 config di Mac) untuk isolasi root cause SEBELUM coding fix baru.
+   Pakai supertonic-tts-tui (TUI #20) untuk production — deterministic voices,
+   no drift, ~100x faster. Script tetap di repo untuk referensi/eksperimen.
 
-Eksperimen TTS offline (bukan TUI bernomor — collision dgn voicestudio #19).
-Saudara dari piper-tts-tui v0.2 — workflow & algoritma SAMA PERSIS
-(parse_srt, smart_fit_cue, trim/normalize/fade, mix_into_buffer, cache + lock,
-2 mode SRT + Narasi). Hanya beda engine: Piper VITS → OmniVoice diffusion LM.
+v0.7.1 (17 Dec 2026) — DIAGNOSIS ROUND: root cause analysis "ref clone BERANTAKAN":
+  - USER VERDICT v0.7 (23 Nov 2026): "ref clone BERANTAKAN, v0.7 fix 3 lapis
+    (encode-once + pos_temp=0 + guidance=3 + seed) TIDAK solve drift. Output audio
+    berantakan, ref WAV gak fungsi."
+  - ROOT CAUSE ANALYSIS (17 Dec 2026, baca docs resmi k2-fsa/OmniVoice):
+    * README: "The model is primarily trained on the voice cloning task, so voice
+      cloning is the most stable mode." → clone SEHARUSNYA stable. Kalau berantakan
+      = ada variabel di luar path resmi.
+    * docs/generation-parameters.md: position_temperature = "Temperature for
+      mask-position selection. 0 = greedy (deterministic)". class_temperature
+      default SUDAH 0.0 (greedy token). → pos_temp=0 + class_temp=0 = FULL
+      deterministic. Dengan prompt conditioning sama, drift antar cue SEHARUSNYA
+      mustahil kalau voice embedding valid. Berantakan → voice embedding-nya yang
+      korup, bukan sampling randomness.
+    * DIFERENSIAL v0.6.1 vs v0.7 (kunci!):
+      - v0.6.1 clone dari seed.wav MODEL-GENERATED (Auto Voice ID, in-distribution
+        24kHz mono) + pos_temp=5.0: audio COHERENT tapi voice drift per cue
+        ("laki-laki, tua, muda, anak kecil") + 12x slow (per-cue re-encode).
+      - v0.7 clone dari USER REF WAV (format bebas — 44.1/48kHz stereo?, hasil
+        convert MP3?) + voice_clone_prompt encode-once + pos_temp=0 + guid=3:
+        audio BERANTAKAN total.
+      → v0.6.1 drift = pos_temp=5.0 stochastic (mask-position sampling beda per
+        call) ATAU re-encode per cue tidak deterministik. v0.7 berantakan = ref
+        WAV user di luar format (format/sr/channels OOD untuk voice tokenizer)
+        ATAU decoding params non-default (guid=3.0 TIDAK didokumentasikan efeknya,
+        num_step=16 quality trade-off) ATAU kombinasi.
+    * README ref duration: "Use a 3–10 seconds reference audio clip. Longer audio
+      slows down inference and may degrade cloning quality." → TUI v0.7 warning
+      range 3-25s SALAH (README optimal 3-10s).
+  - FIX v0.7.1 (3 bug pasti + 1 diagnosis tool):
+    1. compute_cache_key: clone mode hash CLONE_POSITION_TEMPERATURE/
+       CLONE_GUIDANCE_SCALE (params aktual yang dipakai generate), bukan global
+       POSITION_TEMPERATURE/GUIDANCE_SCALE. Sebelumnya ganti env OMNIVOICE_CLONE_*
+       TIDAK bypass cache (stale NPY dipakai ulang) → fix experiments mustahil.
+    2. prepare_ref_audio_24k(): pre-process ref audio → 24kHz mono float32 WAV
+       (format output model = input tokenizer paling aman) SEBELUM
+       create_voice_clone_prompt. User ref 44.1kHz stereo tidak lagi langsung
+       di-encode mentah. Cache tag bump 'v05_timestretch' → 'v071_ref24k'
+       (auto-bypass cache lama).
+    3. select_voice: duration warning 3-25s → 3-10s (README optimal, kutipan
+       "Longer audio ... may degrade cloning quality").
+    4. scripts/test-omnivoice-clone-matrix.py: AB test 6 config di Mac (model
+       cached): A default-decode, B pos_temp=0, C v0.7-params+step32,
+       D v0.7-EXACT+step16 (baseline buruk), E/F AUTO-seed clone. 5 cue Indonesia
+       per config → user dengar per folder → verdict config mana konsisten+
+       coherent. ISOLASI variabel sebelum coding fix baru (pelajaran over-engineer
+       v0.4-v0.7: 4 round fix tebak-tebakan tanpa isolate variabel).
+  - CATATAN: torch.manual_seed + torch.use_deterministic_algorithms tetap ada —
+    docs resmi TIDAK ada seed param; determinism lewat temperature saja. Seed
+    torch mempengaruhi sampling stokastik (pos_temp=5.0 configs).
+
+v0.7 (23 Nov 2026) — REF CLONE ONLY simplify + encode-once:
+  - Buang Auto Lock / Auto Voice / Voice Design / Custom Instruct. Hanya Voice
+    Cloning (user ref WAV) + voice_clone_prompt pre-encoded once (v0.6.3) +
+    clone params pos_temp=0/guid=3 (v0.6.2). → USER VERDICT: BERANTAKAN (lihat
+    v0.7.1 analysis di atas).
 
 v0.6.3 (22 Nov 2026) — FIX 12x slowdown via voice_clone_prompt (encode once, reuse):
   - USER VERDICT v0.6.2 PENDING (belum diuji user — patch ditulis berdasarkan
@@ -345,7 +398,7 @@ from pathlib import Path
 # ============================================================
 # Version
 # ============================================================
-VERSION = 'v0.7'  # ref-only: simplify ke Voice Cloning only + pre-encode voice_clone_prompt
+VERSION = 'v0.7.1'  # diagnosis round: cache key clone params + ref preprocess 24k mono + warning 3-10s + matrix test
 
 # ============================================================
 # Dependency check
@@ -836,6 +889,44 @@ def normalize_tts_text(text):
     return text.strip()
 
 
+def prepare_ref_audio_24k(ref_audio, cache_dir):
+    """v0.7.1: Pre-process ref audio → 24kHz mono float32 WAV (format output model).
+
+    User ref bisa 44.1/48kHz stereo (atau hasil convert MP3/YouTube) — v0.7 langsung
+    encode file mentah via create_voice_clone_prompt → voice tokenizer (higgs-audio-v2)
+    dapat input OOD → voice embedding korup → "ref WAV gak fungsi" (verdict v0.7).
+    Standardize dulu ke format output model (24kHz mono) sebelum encode → tokenizer
+    selalu dapat input konsisten.
+
+    Return path WAV 24kHz mono di cache_dir (nama: ref24k-<md5>.wav, stable cross-run).
+    Fallback: soundfile tidak ada / load gagal → return path asli (no preprocess).
+    """
+    if not HAS_SOUNDFILE or not HAS_NUMPY:
+        return ref_audio
+    out_name = 'ref24k-' + hashlib.md5(ref_audio.encode('utf-8')).hexdigest()[:12] + '.wav'
+    out_path = os.path.join(cache_dir, out_name)
+    if os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
+        return out_path  # stable cross-run — no re-preprocess
+    try:
+        data, sr = sf.read(ref_audio, dtype='float32', always_2d=True)
+        # Mixdown stereo/multi-channel → mono (mean)
+        mono = data.mean(axis=1).astype(np.float32)
+        # Resample → 24kHz (OmniVoice native SR = OMNIVOICE_NATIVE_SR)
+        if sr != OMNIVOICE_NATIVE_SR:
+            mono = resample_audio(mono, sr, OMNIVOICE_NATIVE_SR)
+        # Trim leading/trailing silence (ref kadang ada dead air → degrades clone)
+        trimmed = trim_silence_asymmetric(mono, OMNIVOICE_NATIVE_SR)
+        if len(trimmed) > OMNIVOICE_NATIVE_SR:  # minimal 1s — jangan kosongkan
+            mono = trimmed
+        sf.write(out_path, mono, OMNIVOICE_NATIVE_SR, subtype='PCM_16')
+        dur = len(mono) / OMNIVOICE_NATIVE_SR
+        print(f'  ✓ Ref pre-processed → 24kHz mono 16-bit ({dur:.1f}s): {out_name}')
+        return out_path
+    except Exception as e:
+        print(f'  ⚠ Ref preprocess gagal ({e}) — pakai file asli')
+        return ref_audio
+
+
 # ============================================================
 # Audio processing (port verbatim dari piper-tts-tui v0.2)
 # ============================================================
@@ -1267,12 +1358,26 @@ def compute_cache_key(text, voice_config, speed=1.0, seed=SEED):
         h.update(f'|lang={lang}'.encode('utf-8'))
     # v0.4: include decoding parameters (pos_temp, class_temp, guidance, num_step)
     # supaya cache v0.3 (default decoding) tidak dipakai ulang untuk v0.4.
-    h.update(f'|pos_temp={POSITION_TEMPERATURE}'.encode('utf-8'))
+    # v0.7.1 FIX: clone mode pakai CLONE_POSITION_TEMPERATURE/CLONE_GUIDANCE_SCALE
+    # (params aktual yang dipakai generate_cue_audio clone path) — sebelumnya hash
+    # GLOBAL POSITION_TEMPERATURE/GUIDANCE_SCALE (5.0/2.0) padahal generate clone
+    # pakai override (0.0/3.0) → ganti env OMNIVOICE_CLONE_* TIDAK bypass cache,
+    # stale NPY dipakai ulang → eksperimen decode params mustahil (verdict selalu
+    # sama dgn cache lama).
+    if voice_config['mode'] == 'clone':
+        pos_temp_eff = CLONE_POSITION_TEMPERATURE
+        guidance_eff = CLONE_GUIDANCE_SCALE
+    else:
+        pos_temp_eff = POSITION_TEMPERATURE
+        guidance_eff = GUIDANCE_SCALE
+    h.update(f'|pos_temp={pos_temp_eff}'.encode('utf-8'))
     h.update(f'|class_temp={CLASS_TEMPERATURE}'.encode('utf-8'))
-    h.update(f'|guidance={GUIDANCE_SCALE}'.encode('utf-8'))
+    h.update(f'|guidance={guidance_eff}'.encode('utf-8'))
     h.update(f'|num_step={NUM_STEP}'.encode('utf-8'))
     # v0.5: tag time_stretch supaya cache v0.4 (pass 2 generate) tidak dipakai ulang.
-    h.update(b'|v05_timestretch')
+    # v0.7.1: tag bump — ref audio sekarang pre-processed 24kHz mono sebelum encode
+    # (voice embedding beda dari encode file mentah) → auto-bypass cache lama.
+    h.update(b'|v071_ref24k')
     return h.hexdigest()[:16]
 
 
@@ -1395,11 +1500,12 @@ def print_banner():
     gpu_label, has_mps = get_gpu_status()
     gpu_line = f'GPU: {gpu_label}'
     print('╔' + '═' * 64 + '╗')
-    print('║  🗣️  OmniVoice TTS TUI v0.7 — REF CLONE ONLY (1 voice konsisten) ║')
+    print('║  🗣️  OmniVoice TTS TUI v0.7.1 — REF CLONE ONLY (diagnosis)      ║')
     print('║' + ' ' * 64 + '║')
     print(f'║  Backend : OmniVoice 0.6B + {gpu_line:<37}║')
     print('║  Pattern : piper-tts-tui v0.2 algoritma + omnivoice engine     ║')
-    print('║  v0.7    : ref audio only + voice_clone_prompt encode-once     ║')
+    print('║  v0.7.1  : cache key fix + ref preprocess 24kHz mono 3-10s     ║')
+    print('║  ⚠ STILL DEPRECATED — jalankan test-omnivoice-clone-matrix.py ║')
     print('╚' + '═' * 64 + '╝')
     if not has_mps:
         print()
@@ -1673,7 +1779,7 @@ def select_voice():
     - Clone params: pos_temp=0.0 + guidance=3.0 (v0.6.2 fix drift)
     """
     print('▶ Pilih voice (v0.7 — Voice Cloning only):')
-    print('  Ref audio 3-25 detik → clone ke SEMUA cue (1 voice konsisten)')
+    print('  Ref audio 3-10 detik (README optimal) → clone ke SEMUA cue (1 voice konsisten)')
     print('  voice_clone_prompt encode-once (v0.6.3 fix, no per-cue encode)')
     print('  clone pos_temp=0 + guidance=3 (v0.6.2 fix drift)')
     print()
@@ -1685,8 +1791,8 @@ def select_voice():
         for path, name, dur in ref_files:
             dur_str = f'{dur:.1f}s' if dur is not None else '?'
             warn = ''
-            if dur is not None and (dur < 3 or dur > 30):
-                warn = ' ⚠ outside 3-25s'
+            if dur is not None and (dur < 3 or dur > 10):
+                warn = ' ⚠ outside 3-10s optimal'
             labels.append(f'{name} ({dur_str}){warn}')
         labels.append('[Ketik path manual]')
         ref_choice = questionary.select(
@@ -1695,7 +1801,7 @@ def select_voice():
             default=labels[0],
         ).ask()
         if ref_choice == '[Ketik path manual]':
-            ref_audio = questionary.text('Path ref audio (WAV/MP3/FLAC, 3-25 detik):').ask()
+            ref_audio = questionary.text('Path ref audio (WAV/MP3/FLAC, 3-10 detik optimal):').ask()
         else:
             idx = labels.index(ref_choice)
             ref_audio = ref_files[idx][0]
@@ -1708,15 +1814,19 @@ def select_voice():
         sys.exit(1)
 
     # Cek durasi ref audio
+    # v0.7.1: warning range 3-25s → 3-10s. README resmi: "Use a 3–10 seconds
+    # reference audio clip. Longer audio slows down inference and may degrade
+    # cloning quality." (25s = 2.5x di atas optimal → degrades quality).
     try:
         if HAS_SOUNDFILE:
             info = sf.info(ref_audio)
             dur = info.frames / info.samplerate
-            if dur < 3 or dur > 30:
-                print(f'⚠ Durasi ref audio {dur:.1f}s — OmniVoice rekomendasi 3-25 detik.')
-                print(f'  Kalau >30s mungkin perlu trim dulu.')
+            if dur < 3 or dur > 10:
+                print(f'⚠ Durasi ref audio {dur:.1f}s — README OmniVoice optimal 3-10 detik.')
+                print(f'  Longer audio slows down inference and may degrade cloning quality.')
+                print(f'  Rekomendasi: trim ke 5-8 detik (kalimat lengkap, clean, tanpa dead air).')
             else:
-                print(f'  ✓ Durasi {dur:.1f}s (dalam range optimal)')
+                print(f'  ✓ Durasi {dur:.1f}s (dalam range optimal 3-10s)')
     except Exception:
         pass
 
@@ -1973,12 +2083,18 @@ def main_srt():
                 print(f'  ✓ Voice prompt existing (resume, no re-encode): {voice_pt}')
                 prompt = VoiceClonePrompt.load(voice_pt)
             else:
-                print(f'  Ref audio : {voice_config["ref_audio"]}')
+                # v0.7.1: pre-process ref audio → 24kHz mono 16-bit SEBELUM encode
+                # (voice tokenizer dapat input format yang sama dgn output model —
+                # bukan file mentah 44.1/48kHz stereo). Stable cross-run via md5 name.
+                ref_for_encode = prepare_ref_audio_24k(voice_config['ref_audio'], cache_dir)
+                print(f'  Ref audio : {voice_config["ref_audio"]}'
+                      + ('' if ref_for_encode == voice_config['ref_audio']
+                         else f'  (encode pakai: {os.path.basename(ref_for_encode)})'))
                 preview = voice_config['ref_text'][:80] + ('...' if len(voice_config['ref_text']) > 80 else '')
                 print(f'  Ref text  : "{preview}"')
-                print(f'  Encode voice prompt (CPU, sekali saja ~2-5s untuk ref 3-25s)...')
+                print(f'  Encode voice prompt (CPU, sekali saja ~2-5s untuk ref 3-10s)...')
                 prompt = model.create_voice_clone_prompt(
-                    ref_audio=voice_config['ref_audio'],
+                    ref_audio=ref_for_encode,
                     ref_text=voice_config['ref_text'])
                 prompt.save(voice_pt)
                 print(f'  ✓ Voice prompt encoded + saved: {voice_pt}')

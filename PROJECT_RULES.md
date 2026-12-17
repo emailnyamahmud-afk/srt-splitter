@@ -120,10 +120,11 @@ Helper: `ensure_hdd()`, `ensure_kamus()`, `load_env()`
 - **voicestudio-tts-tui v1.0 = SLOW** (TUI #19, VoiceStudio local API localhost:3900, 4 voice profile anton/sari ID+JV)
   - User test 23 Nov 2026: suara bagus sesuai reff, tapi 16s SRT = 8 menit (per-cue HTTP overhead). Tidak viable untuk film panjang.
   - Superseded oleh supertonic #20 (cepat + deterministic). Voice cloning works tapi speed block.
-- **omnivoice-tts-tui v0.7 = DEPRECATED** (eksperimen TIDAK bernomor, ref clone berantakan)
+- **omnivoice-tts-tui v0.7.1 = STILL DEPRECATED (diagnosis round)** (eksperimen TIDAK bernomor, ref clone berantakan)
   - User VLC test 23 Nov 2026: ref clone BERANTAKAN, v0.7 fix 3 lapis (encode-once + pos_temp=0 + guidance=3 + seed) TIDAK solve drift
-  - Header lama salah claim "TUI #19" (collision dgn voicestudio) — sudah diperbaiki ke DEPRECATED
-  - JANGAN pakai production. Pakai supertonic #20 sebagai pengganti. Script tetap di repo untuk referensi.
+  - v0.7.1 (17 Dec 2026): fix 3 bug pasti — cache key clone params (sebelumnya hash global bukan CLONE_*), prepare_ref_audio_24k (ref di-standardize 24kHz mono sebelum encode), warning durasi 3-10s (README optimal, bukan 3-25s)
+  - scripts/test-omnivoice-clone-matrix.py = AB test 6 config × 5 cue (isolate variabel: pos_temp / guidance / num_step / ref source) — WAJIB jalan di Mac SEBELUM coding fix baru (pelajaran v0.4-v0.7: 4 round tebak-tebakan tanpa isolate)
+  - JANGAN pakai production. Pakai supertonic #20 sebagai pengganti. Script tetap di repo untuk referensi/diagnosis.
 
 ## Dilarang
 
