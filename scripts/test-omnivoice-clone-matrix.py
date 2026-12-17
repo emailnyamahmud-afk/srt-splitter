@@ -137,7 +137,8 @@ def main():
         cands = []
         for pat in ('*.wav', '*.mp3', '*.flac', '*.m4a'):
             cands += glob.glob(pat)
-        for base in (os.path.expanduser('~/Dubbing'), '/Volumes/HDD/Dubbing/input'):
+        for base in (os.path.expanduser('~/Dubbing'), '/Volumes/HDD/Dubbing/input',
+                     '/Volumes/HDD/Dubbing/refs'):
             for pat in ('*.wav', '*.mp3', '*.flac', '*.m4a'):
                 cands += glob.glob(os.path.join(base, pat))
         if cands:
@@ -154,9 +155,21 @@ def main():
             print('Usage: python3 test-omnivoice-clone-matrix.py /path/ref.wav "transkrip exact"')
             sys.exit(1)
     if not ref_text:
-        ref_text = input(f'Transkrip exact ref "{os.path.basename(ref_audio)}": ').strip()
+        # v1.1: auto-load sibling .txt (mirror TUI select_voice pattern:
+        # reff_laki_id.wav + reff_laki_id.txt → auto-load, no ketik manual)
+        stem = os.path.splitext(ref_audio)[0]
+        for ext in ('.txt', '.transcript', '.text'):
+            sib = stem + ext
+            if os.path.isfile(sib):
+                with open(sib, 'r', encoding='utf-8-sig') as f:
+                    ref_text = f.read().strip()
+                print(f'✓ Auto-load ref_text dari: {sib}')
+                break
+    if not ref_text:
+        ref_text = input(f'Transkrip exact ref "{os.path.basename(ref_audio)}" '
+                         f'(ketik PERSIS apa yang diucapkan di ref): ').strip()
         if not ref_text:
-            print('❌ ref_text wajib (alignment).')
+            print('❌ ref_text wajib (OmniVoice butuh ini untuk alignment).')
             sys.exit(1)
 
     os.makedirs(OUT_ROOT, exist_ok=True)
