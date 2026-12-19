@@ -9129,3 +9129,15 @@ ngoko-krama di json, apa gunanya?" → user mengira angka-angka statistik
 - Bukti di file user: SRT upload → 9.145 token diganti (38.6%) pakai pasangan json.
 - Di Mac: file yang dibaca = ~/Dubbing/jv.wiktionary.json = file YANG SAMA
   diisi via menu [Tambah kosakata] → langsung kepakai konversi berikutnya.
+
+## 19 Dec 2026 — coverage-impact.py: proyeksi "lengkapi bertahap"
+
+### Origin
+User paham alur (baca json ✓, top 100 = panduan lengkapi bertahap ✓, 2k pasangan
+= langkah awal bagus). AI tambah alat proyeksi dampak penambahan kata.
+
+### scripts/coverage-impact.py
+Proyeksi di SRT tes (38.6% → ...): top 10 kata = 49.6%, top 20 = 52.8%,
+top 30 = 55.0%, top 50 = 58.4%, top 100 = 64.0%. Kata freq tinggi = dampak
+terbesar (ing 604×, sampeyan 499×, sing 384×, lan 321×...). Nama orang
+(zhao/lin/chen) skip — gak butuh krama.
