@@ -390,11 +390,14 @@ def add_pair(json_path, ngoko, krama, kelas='', definisi='', mode='auto'):
         }
         words.append(entry)
 
-    # backup + save
+    # backup + save (backup lama di-prune: sisain 5 terbaru aja)
     bak = Path(json_path).with_name(Path(json_path).name + f'.bak-{datetime.now().strftime("%Y%m%d-%H%M%S")}')
     shutil.copy2(json_path, bak)
     with open(json_path, 'w', encoding='utf-8') as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
+    baks = sorted(Path(json_path).parent.glob(Path(json_path).name + '.bak-*'))
+    for old in baks[:-5]:
+        old.unlink()
     return True, action, existing
 
 

@@ -126,6 +126,13 @@ ps6, pm6, _ = kt.load_pairs(tmp_json)
 check('pair baru kepakai di load_pairs', ps6.get('testngoko1') == 'testkrama1' and ps6.get('testngoko2') == 'testkramaREPLACED',
       f'-> testngoko1={ps6.get("testngoko1")} testngoko2={ps6.get("testngoko2")} (lowest id menang, append = varian kedua)')
 
+# 6g: backup prune — sisain 5 terbaru
+for i in range(7):
+    (tmp / f'{tmp_json.name}.bak-old{i:02d}').write_text('{}', encoding='utf-8')
+ok7, _, _ = kt.add_pair(tmp_json, 'testngoko1', 'testkrama1', mode='append')
+baks_now = sorted(tmp.glob('*.bak-*'))
+check('backup prune (max 5)', ok7 and len(baks_now) == 5, f'-> {len(baks_now)} backup tersisa (expect 5, yg old* kebuang)')
+
 print('\n=== TEST 7: normalize_drag_path (drag Finder) ===')
 p = kt.normalize_drag_path("'/Volumes/HDD/Dubbing/input/S12 5 file jw.srt'")
 check('strip quotes + spaces', str(p) == '/Volumes/HDD/Dubbing/input/S12 5 file jw.srt', f'-> {p}')

@@ -9019,3 +9019,23 @@ normalize_drag_path (quotes + expanduser).
 yt-dlp → krama-tui #22 (SRT jw ngoko→krama) → gemini-tts-tui #15 SRT mode (JV) → mix-tui.
 
 ### Status: ⚠ UNTESTED di Mac (sandbox 25/25 OK). Pending user test.
+
+## 19 Dec 2026 — krama-tui v1.0 patch: backup prune (max 5)
+
+### Origin
+User tanya: "apa gunanya backup? user nambah kosakata, kenapa engga ditambahkan saja
+di jv wiktionary?" → klarifikasi: kata baru MEMANG langsung ditulis ke
+jv.wiktionary.json (backup bukan storage, cuma salinan pre-edit utk rollback kalau
+JSON korup/typo). Keluhan valid = backup numpuk (1 .bak ~10MB per tambah).
+
+### Fix
+- add_pair(): setelah save, prune backup lama — sisain 5 .bak terbaru (glob sorted,
+  sisanya unlink). SSD ~/Dubbing/ gak numpuk.
+- test-krama-tui.py: +1 test (6g) — 7 dummy .bak + 1 add → 5 tersisa.
+- Sandbox: 26/26 PASSED.
+
+### Desain tetap
+- Kata baru langsung masuk jv.wiktionary.json lokal (SOURCE OF TRUTH) + langsung
+  kepakai konversi.
+- Supabase sync tetap MANUAL via kamus-tui #3 (aturan project: Supabase = kamus
+  terverifikasi, user upload setelah review) — sengaja tidak auto-upload.
