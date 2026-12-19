@@ -9106,3 +9106,26 @@ krama-tui deteksi itu?"
   pasangan (raw) / pasangan+indo / kata unik / dipakai konversi / multi-entry /
   OVERRIDE+EXCLUDE — biar user gak bingung angka beda-beda.
 - Test: 29/29 PASSED.
+
+## 19 Dec 2026 — demo live: krama-tui MEMBACA pasangan ngoko-krama dari json
+
+### Origin
+User (frustrasi): "apakah krama-tui sudah membaca itu? SEJAK AWAL SAYA BILANG
+KRAMA TUI = KONVERSI NGOKO KE KRAMA. Kalau krama tui gak baca pasangan
+ngoko-krama di json, apa gunanya?" → user mengira angka-angka statistik
+(2396/2164/1828) berarti krama-tui tidak membaca semua pasangan.
+
+### Jawaban + bukti
+- Kode path: menu [Konversi] → find_kamus() → config.KAMUS_JSON
+  (~/Dubbing/jv.wiktionary.json di Mac) → load_pairs() baca field 'ngoko' +
+  'krama' SEMUA 44.585 entry → 2.396 pasangan → convert_srt() ganti token.
+- scripts/demo-krama-tui-reads-json.py: ambil 8 pasangan PERTAMA langsung dari
+  json (abang→abrit, abot→awrat, adang→betak, adhi→rayi, adu→aben, adoh→tebih,
+  adol→sade, agama→agami), bikin SRT mini, jalankan convert_srt() → 8/8
+  terkonversi persis sesuai json. 16/16 token.
+- Klarifikasi angka: SEMUA 2.396 entry (incl. 2.164 pasangan lengkap+indo)
+  DIBACA. 1.828 = SETELAH dedup varian (501 kata multi-entry → 1 krama/kata,
+  first-variant/OVERRIDE) + 13 EXCLUDE. Gak ada pasangan gak dibaca.
+- Bukti di file user: SRT upload → 9.145 token diganti (38.6%) pakai pasangan json.
+- Di Mac: file yang dibaca = ~/Dubbing/jv.wiktionary.json = file YANG SAMA
+  diisi via menu [Tambah kosakata] → langsung kepakai konversi berikutnya.
