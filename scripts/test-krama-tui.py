@@ -80,6 +80,20 @@ check('casing preserve (Aja->Ampun)', 'Ampun ngantos' in out_srt.read_text(encod
 print('\n=== TEST 5: laporan .md ===')
 rep = kt.write_report(stats, SRT, KAMUS)
 check('laporan ada', rep.exists() and rep.stat().st_size > 1000, f'-> {rep.stat().st_size} B')
+rep_text = rep.read_text(encoding='utf-8')
+check('laporan no-pair top 100', 'top 100' in rep_text and rep_text.count('\n| ') > 40, '')
+
+import io
+from contextlib import redirect_stdout
+buf = io.StringIO()
+with redirect_stdout(buf):
+    kt.print_no_pair_table(stats['no_pair'], n=100)
+n_rows = buf.getvalue().count(chr(10))
+check('tabel no-pair 100 (5 kolom)', 'Top 100' in buf.getvalue() and n_rows >= 21, f'-> {n_rows} baris terminal')
+buf2 = io.StringIO()
+with redirect_stdout(buf2):
+    kt.print_no_pair_table([], n=100)
+check('tabel kosong friendly', 'sudah ada pasangan' in buf2.getvalue(), '')
 
 print('\n=== TEST 6: add_pair (temp JSON copy) ===')
 tmp_json = tmp / 'jv.test.json'

@@ -310,8 +310,8 @@ def write_report(stats, srt_path, json_path):
         f.write('\n## Kata dgn pasangan tapi TIDAK diganti (EXCLUDE — konteks beda makna)\n\n')
         for ng, why in sorted(EXCLUDE.items()):
             f.write(f'- **{ng}** ({tok_freq.get(ng, 0)}×): {why}\n')
-        no_pair = stats['no_pair'][:40]
-        f.write('\n## Kata TANPA pasangan di kamus (dibiarkan ngoko) — top 40\n\n')
+        no_pair = stats['no_pair'][:100]
+        f.write('\n## Kata TANPA pasangan di kamus (dibiarkan ngoko) — top 100\n\n')
         f.write('Tambah via krama-tui menu [Tambah kosakata] → re-run konversi.\n\n')
         f.write('| kata | freq | | kata | freq |\n|---|---|---|---|---|\n')
         half = (len(no_pair) + 1) // 2
@@ -455,6 +455,27 @@ def show_kamus_stats(json_path):
     print(f'  OVERRIDE aktif   : {len(OVERRIDE)} kata | EXCLUDE: {len(EXCLUDE)} kata')
 
 
+def print_no_pair_table(no_pair, n=100, cols=5):
+    """Top-N kata tanpa pasangan, compact multi-kolom (utk scan cepat user)."""
+    sel = no_pair[:n]
+    if not sel:
+        print('  (semua kata transkrip sudah ada pasangan di kamus 🎉)')
+        return
+    rows = (len(sel) + cols - 1) // cols
+    print(f'\n  Top {len(sel)} kata TANPA pasangan di kamus (freq desc) — tinggal tambah via menu [Tambah kosakata]:')
+    width = 26
+    for r in range(rows):
+        cells = []
+        for c in range(cols):
+            i = r + c * rows
+            if i < len(sel):
+                t, cnt = sel[i]
+                cells.append(f'{t} {cnt}×'.ljust(width))
+            else:
+                cells.append(' ' * width)
+        print('   ' + ''.join(cells).rstrip())
+
+
 # ============================================================
 # TUI FLOWS
 # ============================================================
@@ -537,6 +558,7 @@ def mode_konversi():
     print(f'  ✓ Output : {stats["out_path"]}')
     print(f'  ✓ Laporan: {rep}')
     print('  → Feed ke gemini-tts-tui #15 SRT mode (JV) untuk TTS krama.')
+    print_no_pair_table(stats['no_pair'], n=100)
 
     # Step 6 (opsional): tambah kosakata utk kata tanpa pasangan → re-run
     if stats['no_pair']:
@@ -649,11 +671,7 @@ def mode_cek():
     print(f'  Cues     : {stats["cues"]}')
     print(f'  Token    : {stats["total_tokens"]}')
     print(f'  Terganti : {stats["rep_tokens"]} ({stats["coverage"]:.1f}%), {stats["unique_replaced"]} kata unik')
-    no_pair = stats['no_pair'][:50]
-    print(f'\n  Kata tanpa pasangan (top {len(no_pair)}):')
-    for t, c in no_pair:
-        print(f'    {t:<24} {c}×')
-    print('\n  Tambah via menu [Tambah kosakata] → re-run konversi.')
+    print_no_pair_table(stats['no_pair'], n=100)
 
 
 def main():

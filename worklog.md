@@ -9039,3 +9039,26 @@ JSON korup/typo). Keluhan valid = backup numpuk (1 .bak ~10MB per tambah).
   kepakai konversi.
 - Supabase sync tetap MANUAL via kamus-tui #3 (aturan project: Supabase = kamus
   terverifikasi, user upload setelah review) — sengaja tidak auto-upload.
+
+## 19 Dec 2026 — krama-tui: top 100 kata tanpa pasangan (permintaan user)
+
+### Origin
+User: "dalam krama-tui = dalam transkrip = buat 100 top kata yg gak muncul di kamus,
+agar user cepat cari kosakata."
+
+### Fix (krama-tui.py)
+- Helper baru print_no_pair_table(no_pair, n=100, cols=5): tabel compact 5 kolom
+  (column-major, freq desc, kolom lebar 26).
+- Mode konversi Step 5: setelah convert + laporan, tabel Top 100 ditampilkan
+  langsung sebelum prompt tawaran tambah kosakata → user scan cepat kata mana yg
+  mau ditambah.
+- Mode cek coverage: ganti list vertikal top 50 → tabel top 100.
+- Laporan .md: section no-pair top 40 → top 100.
+- Kata EXCLUDE tetap tidak masuk list (sudah ada di kamus, dibiarkan by design).
+- Kalau list kosong: "(semua kata transkrip sudah ada pasangan di kamus 🎉)".
+
+### Test
+- test-krama-tui.py +3: laporan top 100 + tabel 100 (≥21 baris, 5 kolom) + tabel
+  kosong friendly. Sandbox: 29/29 PASSED.
+- Preview SRT upload: ing 604×, sampeyan 499×, sing 384×, lan 321× … (nama orang
+  zhao/lin/chen juga muncul — normal, nama gak perlu krama).
