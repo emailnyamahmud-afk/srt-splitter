@@ -26,7 +26,7 @@ Pipeline dubbing bahasa eksternal → Indonesia / Jawa / Sunda.
 - Jawa: pipeline dub (gemini-tts-tui v1.1 SRT mode) + narasi (gemini-tts-tui v1.1 Narration mode) jalan
 - Sunda: nunggu kamus Supabase
 
-## 21 TUI
+## 22 TUI
 
 | # | TUI | Status |
 |---|-----|--------|
@@ -51,6 +51,7 @@ Pipeline dubbing bahasa eksternal → Indonesia / Jawa / Sunda.
 | 19 | **voicestudio-tts-tui v1.0** (TTS via VoiceStudio local API localhost:3900, 4 voice profile anton/sari ID+JV, GPU Metal CoreML) | ⚠ SLOW (user test 23 Nov 2026: suara bagus sesuai reff, tapi 16s SRT = 8 menit. VoiceStudio API per-cue HTTP overhead) |
 | 20 | **supertonic-tts-tui v0.5** (TTS LOKAL Supertone Supertonic 3 ONNX, 10 voice builtin M1-M5/F1-F5, deterministic no drift, RTF ~0.012 = ~100x OmniVoice. v0.2: SRT Pro mode multi-voice auto-gender via inaSpeechSegmenter. v0.3: Smart Fit adopt edge-tts v7.6 pattern + hapus TRUNCATE. v0.4: fix cue terpotong di akhir — TRIM_TAIL -20 + cap 2.0x + TRUNCATE re-introduce. v0.5: SRT mode = speed=cap untuk SEMUA cue, DILARANG natural — user explicit "USER MAU PAKE 1.5 TITIK, natural hanya mode non-srt") | ✅ Production candidate (user VLC test 23 Nov 2026: sangat bagus, jauh lebih bagus dari edge-tts, ID laki+perempuan OK. 1jam SRT ~30menit. v0.5 fix AI salah hormati pilihan user 30 Nov 2026 pending retest. v0.2 Pro mode pending Mac test) |
 | 21 | **mix-audiobook-tui v0.5.4** (Audiobook MP4 generator: text/WAV + thumbnail → MP4 static image + burn subtitle + optional backsound + optional logo. 3 mode auto-detect: A text→supertonic/edge-tts→whisper→render / B wav→whisper→render / C ready→render. v0.3 hardware encoder h264_videotoolbox. v0.4 backsound SRT-driven ducking. v0.4.1 hapus Ken Burns. v0.4.2 cosine S-curve fade. v0.4.3 logo overlay. v0.4.4 backsound constant mode. v0.4.5 pilih range bab. v0.4.6 live transcript. v0.4.8 audit fix. v0.5.0 edge-tts engine. v0.5.1 supertonic voice picker 10 voice. v0.5.2 supertonic: sentence split + number normalize num2words, crossfade 150ms. v0.5.3 SRT cue split (word_3 default, fix subtitle memenuhi layar). v0.5.4 Roman numeral normalize — fix "Bab I dibaca i": pre-convert Roman→int→words sebelum num2words (num2words tidak handle Roman, AttributeError. Pattern 0a keyword+Roman Bab/Chapter/Volume/Pasal dll, 0b heading I./II). Uppercase Roman only, canonical validate) | ✅ Production (VLC verified 03 Dec 2026 v0.5.2+v0.5.3: pipeline 9m39s, MP4 158.7MB, suara lumayan natural + SRT nyaman dibaca. v0.5.4 sandbox test 6/6 passed, pending user retest Roman fix) |
+| 22 | **krama-tui v1.0** (konversi SRT Jawa ngoko→krama via jv.wiktionary.json + tambah kosakata manual, timestamps preserve, OVERRIDE+EXCLUDE anti-salah-makna) | ⚠ UNTESTED (sandbox test 25/25 OK 19 Dec 2026, belum diuji di Mac) |
 
 **Eksperimen TTS (TIDAK bernomor, DEPRECATED):**
 - `omnivoice-tts-tui.py v0.7` — ❌ DEPRECATED (user VLC test 23 Nov 2026: ref clone BERANTAKAN, v0.7 fix 3 lapis encode-once+pos_temp=0+guidance=3 TIDAK solve drift. Pakai supertonic-tts-tui #20 sebagai pengganti). Script tetap di repo untuk referensi.
@@ -258,7 +259,7 @@ Repo root:
 ├── src/                               # Next.js web app (translate SRT Indonesia → Jawa via Supabase)
 ├── api/                               # Vercel serverless functions (edge-tts proxy dll)
 ├── public/                            # static assets + kamus JSON (jv.wiktionary.json dll)
-├── scripts/                           # Python TUI (18 TUI) — DIDOWNLOAD USER ke ~/Dubbing/
+├── scripts/                           # Python TUI (22 TUI) — DIDOWNLOAD USER ke ~/Dubbing/
 │   ├── config.py                      # base path USER (~/Dubbing/ + /Volumes/HDD/Dubbing/)
 │   ├── README.md                      # docs scripts (untuk user working dir ~/Dubbing/)
 │   ├── yt-dlp-tui.py  # TUI #1
@@ -588,7 +589,8 @@ supertonic-tts v0.2 Narasi (ID) → konten-tui v1.0 (konten sejarah ID — fast 
 
 ### Pipeline Jawa (experimental, opsional via Gemini):
 ```
-yt-dlp v6.6.1 → srt-editor v1.0.1 → gemini-tts-tui v1.1 SRT mode (JV) → mix-tui v3.11
+yt-dlp v6.6.1 → krama-tui #22 (SRT jw ngoko→krama) → gemini-tts-tui v1.1 SRT mode (JV) → mix-tui v3.11
+yt-dlp v6.6.1 → srt-editor v1.0.1 → gemini-tts-tui v1.1 SRT mode (JV) → mix-tui v3.11  (tanpa krama, langsung ngoko)
 naskah.txt → gemini-tts-tui v1.1 Narration mode (JV) → review-mix-tui v1.0 (review film JV)
 naskah.txt → gemini-tts-tui v1.1 Narration mode (JV) → konten-tui v1.0 (konten sejarah JV)
 naskah.txt → gemini-tts-tui v1.1 Narration mode (JV) → talkinghead-tui v1.0 (talking head JV, green screen) → editor chroma key → final-konten.mp4
@@ -639,7 +641,8 @@ SCRIPTS_DIR = SSD_HOME                       # scripts di SSD
 
 ### TUI (ada 20, BUKAN 12/13/15/16/17/18):
 
-- Jangan amnesia: ada **21 TUI** (#1-#21). Baca `git ls-tree origin/main scripts/` untuk verifikasi sebelum pilih nomor TUI baru
+- Jangan amnesia: ada **22 TUI** (#1-#22). Baca `git ls-tree origin/main scripts/` untuk verifikasi sebelum pilih nomor TUI baru
+- TUI #22 = krama-tui v1.0 (konversi SRT Jawa ngoko→krama via pasangan jv.wiktionary.json + tambah kosakata manual; NO krama karangan AI; core di-embed dari convert-srt-ngoko-krama.py; output {base}-krama.srt + laporan .md; sandbox test 25/25 OK 19 Dec 2026, pending user Mac test)
 - TUI #13 = review-mix-tui (UNTESTED), TUI #14 = konten-tui (UNTESTED), TUI #15 = gemini-tts-tui (UNTESTED), TUI #16 = talkinghead-tui (UNTESTED), TUI #17 = manim-shorts-tui (UNTESTED sandbox OK), TUI #18 = piper-tts-tui (UNTESTED sandbox OK), TUI #19 = voicestudio-tts-tui (SLOW — user test 23 Nov 2026, suara bagus tapi 16s SRT = 8 menit), TUI #20 = supertonic-tts-tui (✅ Production candidate — user VLC test 23 Nov 2026 sangat bagus + cepat 1jam=30menit + deterministic no drift)
 - `omnivoice-tts-tui.py v0.7` = EKSPERIMEN TIDAK bernomor, DEPRECATED (ref clone berantakan per user test 23 Nov 2026, v0.7 fix 3 lapis tidak solve drift). Header lama salah claim "TUI #19" (collision dgn voicestudio) — sudah diperbaiki. JANGAN pakai production, pakai supertonic #20.
 - `REVIEW_DIR` di config.py untuk review-mix-tui (#13), `KONTEN_DIR` untuk konten-tui (#14) + talkinghead-tui (#16 output ke KONTEN_DIR), `MANIM_SHORTS_DIR` untuk manim-shorts-tui (#17)

@@ -8978,3 +8978,44 @@ Production tetap supertonic #20. OmniVoice niche: cloning voice spesifik (suara 
 - S12 5 Tentara Modern di Dinasty Song new.en.jw.krama.srt
 - S12 5 Tentara Modern di Dinasty Song new.en.jw.krama-laporan.md
 - scripts/convert-srt-ngoko-krama.py (repo, reusable utk SRT Jawa lain)
+
+## 19 Dec 2026 — TUI #22: krama-tui v1.0 (konversi SRT Jawa ngoko→krama + tambah kosakata)
+
+### Origin
+User: "AI tadi buat pake script? kalau begitu kita buat TUI baru — tugasnya user pilih
+(drag SRT jawa di macbook), lalu TUI translate ngoko ke krama; ada juga menu nambah
+kosakata (jika belum ada, agar user bisa nambah manual)."
+
+### krama-tui.py v1.0 (TUI #22)
+- Self-contained (core konversi di-embed dari scripts/convert-srt-ngoko-krama.py v1.0
+  — user cukup download 1 file). Import config.py (KAMUS_JSON = SSD ~/Dubbing/jv.wiktionary.json).
+- Menu utama: (1) Konversi SRT ngoko→krama, (2) Tambah kosakata, (3) Cek coverage
+  tanpa convert, (4) Info kamus, (5) Keluar.
+- Mode konversi 5 step: load kamus → pilih SRT (drag Finder ATAU pilih dari HDD/input,
+  path normalize strip quotes + escape space) → preview coverage + 3 contoh cue →
+  output path (default {base}-krama.srt sebelah input) → konversi + laporan .md →
+  tawaran tambah kosakata utk kata tanpa pasangan (top 10) → re-run otomatis.
+- Mode kosakata: input ngoko → tampil existing entry → input krama (multi varian
+  koma OK) → kelas/definisi opsional → tulis ke jv.wiktionary.json in-place dgn
+  backup .bak-timestamp; dup handling: auto (exists/fill-empty/new), replace
+  (update entry existing), append (entry baru varian); entry_id = max+1; schema
+  entry sama dgn kamus (word/aksara/kelas/definisi/terjemahan_indo/ngoko/krama/keterangan).
+  Note sync Supabase tetap via kamus-tui #3.
+- Konversi core: OVERRIDE sens-matched (~45 kata) + EXCLUDE salah-makna (13 kata)
+  + case-insensitive word-boundary + longest-match multi-kata + normalize ê/è/é→e
+  + timestamps/nomor cue PRESERVE EXACT.
+- Soft-import questionary (HAS_QUESTIONARY gate di main()) — core functions testable
+  tanpa TUI deps.
+
+### Sandbox test: scripts/test-krama-tui.py — 25/25 PASSED
+find_kamus, load_pairs (1720+108), convert SRT upload (9145/23677=38.6%, 384 unik,
+timestamps identik), EXCLUDE preserve, OVERRIDE mikir→menggalih, ê=0, casing
+(Aja→Ampun), laporan 20.8KB, add_pair (new/exists/fill-empty/replace/append +
+entry_id max+1 + backup), lowest-id-wins utk multi entry (append = varian kedua),
+normalize_drag_path (quotes + expanduser).
+
+### Docs (rule #7 — 4 docs): AGENTS.md, PROJECT_RULES.md, README.md, scripts/README.md
+"## 22 TUI" + row #22 + anti-amnesia note + pipeline Jawa:
+yt-dlp → krama-tui #22 (SRT jw ngoko→krama) → gemini-tts-tui #15 SRT mode (JV) → mix-tui.
+
+### Status: ⚠ UNTESTED di Mac (sandbox 25/25 OK). Pending user test.
