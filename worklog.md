@@ -9062,3 +9062,24 @@ agar user cepat cari kosakata."
   kosong friendly. Sandbox: 29/29 PASSED.
 - Preview SRT upload: ing 604×, sampeyan 499×, sing 384×, lan 321× … (nama orang
   zhao/lin/chen juga muncul — normal, nama gak perlu krama).
+
+## 19 Dec 2026 — krama-tui: script bukti EXCLUDE (show-exclude-entries.py)
+
+### Origin
+User tanya: "apa maksud EXCLUDE? apa kamus tidak berfungsi? apa AI sok tau, lebih
+tahu dari kamus krama?" (user jujur gak paham krama).
+
+### Jawaban ringkas
+- EXCLUDE = 13 kata yang di kamus ADA pasangan, tapi field krama-nya utk MAKNA
+  LAIN dari pemakaian di SRT (homonym) → sengaja dibiarkan ngoko (aman).
+- Kamus tetap berfungsi penuh: 1.720+108 pasangan dipakai; EXCLUDE cuma 13.
+- Bukti berbasis data kamus (dump via show-exclude-entries.py): malam→lilin
+  (definisi = bahan batik), jaran→kapal/titihan (definisi = kuda), catur→canten
+  (definisi = dolanan papan catur), lawang→konten (definisi arkaik senthong),
+  lebu→lebet (entry campur debu+masuk), dll.
+- 2 keputusan = judgment audio (enom→enèm homofon "enem"; cathetan→pémutan langka)
+  — diakses jujur, bisa dibalik kalau user/penutur Jawa setuju.
+- AI TIDAK mengarang krama baru; kata meragukan dibiarkan ngoko.
+
+### File
+- scripts/show-exclude-entries.py — dump entry kamus asli + alasan utk 13 EXCLUDE.
