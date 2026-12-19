@@ -27,7 +27,7 @@ Python TUI untuk workflow dubbing bahasa eksternal → Indonesia / Jawa / Sunda.
 | 19 | **voicestudio-tts-tui.py v1.0** (TTS via VoiceStudio local API localhost:3900, 4 voice profile anton/sari ID+JV, GPU Metal CoreML) | ⚠ SLOW (user test 23 Nov 2026: suara bagus sesuai reff, tapi 16s SRT = 8 menit. Superseded oleh supertonic #20) |
 | 20 | **supertonic-tts-tui.py v0.5** (TTS LOKAL Supertone Supertonic 3 ONNX, 10 voice builtin M1-M5/F1-F5, deterministic no drift, RTF ~0.012 = ~100x OmniVoice, model sama subtitlekit.com. v0.2: SRT Pro mode multi-voice auto-gender via inaSpeechSegmenter. v0.3: Smart Fit adopt edge-tts v7.6 pattern + hapus TRUNCATE. v0.4: fix cue terpotong di akhir — TRIM_TAIL -20 + cap 2.0x + TRUNCATE re-introduce. v0.5: SRT mode = speed=cap untuk SEMUA cue, DILARANG natural — user explicit "USER MAU PAKE 1.5 TITIK, natural hanya mode non-srt") | ✅ Production candidate (user VLC test 23 Nov 2026: sangat bagus, jauh lebih bagus dari edge-tts, ID laki+perempuan OK, 1jam SRT ~30menit. v0.5 fix AI salah hormati pilihan user 30 Nov 2026 pending retest. v0.2 Pro pending Mac test) |
 | 21 | **mix-audiobook-tui.py v0.5.4** (Audiobook MP4 generator: text/WAV + thumbnail → MP4 static image + burn subtitle + optional backsound + optional logo, 3 mode auto-detect A/B/C, supertonic 10-voice/edge-tts engine, v0.5.2 supertonic sentence split + num normalize, v0.5.3 SRT cue split word_3 default, v0.5.4 Roman numeral normalize (fix Bab I dibaca i), h264_videotoolbox) | ✅ Production (VLC verified 03 Dec 2026 v0.5.2+v0.5.3: pipeline 9m39s, suara lumayan natural + SRT nyaman dibaca. v0.5.4 sandbox test 6/6 passed, pending user retest Roman fix) |
-| 22 | krama-tui.py v1.0 (konversi SRT Jawa ngoko→krama + tambah kosakata, timestamps preserve) | ⚠ UNTESTED (sandbox 25/25 OK 19 Dec 2026) |
+| 22 | **krama-tui.py v1.0** (konversi SRT Jawa ngoko→krama + tambah kosakata manual (backup .bak prune max 5) + top 100 kata tanpa pasangan = panduan lengkapi JSON bertahap + cek coverage + info kamus semua lapisan, timestamps preserve) | ✅ Production (user Mac test 19 Dec 2026: OK, SRT krama terbangun; sandbox 29/29) |
 
 **Eksperimen TTS (TIDAK bernomor, STILL DEPRECATED):** `omnivoice-tts-tui.py v0.7.1` — ❌ STILL DEPRECATED (ref clone berantakan per user VLC test 23 Nov 2026, v0.7 fix 3 lapis tidak solve drift). Pakai supertonic #20. v0.7.1 (17 Dec 2026) = diagnosis round: fix cache key clone params + prepare_ref_audio_24k (ref standardize 24kHz mono sebelum encode) + warning 3-10s + `test-omnivoice-clone-matrix.py` (AB test 6 config × 5 cue, jalan di Mac untuk isolate root cause sebelum fix baru). v0.7.2: matrix DONE — ROOT CAUSE = num_step=16 (C vs D bukti: step32 bagus vs step16 'intonasi kacau'). FIX default 16→32. Experimental pending user SRT test.
 
@@ -55,7 +55,12 @@ Python TUI untuk workflow dubbing bahasa eksternal → Indonesia / Jawa / Sunda.
 | demucs-tui.py | 2 | Vocal separation (M1 MPS) | HDD/demucs/ |
 | kamus-tui.py v16 | 3 | TUI editor jv.wiktionary.json | SSD |
 | convert-srt-ngoko-krama.py | — | CLI konversi SRT Jawa ngoko→krama (core di-embed di krama-tui #22 — TUI versi user-facing) | — |
-| krama-tui.py v1.0 | 22 | TUI konversi SRT Jawa ngoko→krama + tambah kosakata manual + cek coverage + info kamus | — (output sebelah input) |
+| krama-tui.py v1.0 | 22 | TUI konversi SRT Jawa ngoko→krama + tambah kosakata manual (backup .bak prune max 5) + cek coverage + info kamus + top 100 kata tanpa pasangan (panduan lengkapi JSON bertahap) | — (output sebelah input) |
+| test-krama-tui.py | — | Sandbox test krama-tui (29 test, tanpa questionary) | — |
+| count-pairs.py | — | Rekonsiliasi angka pasangan json (raw 2396 / +indo 2165 / unik 1841 / dipakai 1828) | — (read-only) |
+| coverage-impact.py | — | Proyeksi lengkapi bertahap: top-N kata tanpa pasangan → coverage (top 30 = 38.6%→55.0% di SRT tes) | — (read-only) |
+| show-exclude-entries.py | — | Dump entry kamus ASLI 13 kata EXCLUDE + alasan (bukti keputusan berbasis data kamus) | — (read-only) |
+| demo-krama-tui-reads-json.py | — | Demo live: krama-tui baca pasangan json → konversi 8/8 persis json | /tmp |
 | edge-tts-tui.py v7.6 | 6 | TTS SRT + Narasi (Indonesia, paralel-safe, SSD work + HDD arsip split) | SSD .tts-work/ → HDD/tts/ |
 | mix-tui.py v3.11.7 | 7 | Final mix (force 1080p, audio 48000Hz stereo, +1:1 square mode VLC confirmed, ffmpeg-full path detect) | HDD/mix/ |
 | whisper-tui.py v2.2 | 8 | Generate SRT dari audio (Metal GPU, fix search model path 29 Nov 2026) | HDD/input/ |

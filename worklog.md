@@ -9141,3 +9141,28 @@ Proyeksi di SRT tes (38.6% → ...): top 10 kata = 49.6%, top 20 = 52.8%,
 top 30 = 55.0%, top 50 = 58.4%, top 100 = 64.0%. Kata freq tinggi = dampak
 terbesar (ing 604×, sampeyan 499×, sing 384×, lan 321×...). Nama orang
 (zhao/lin/chen) skip — gak butuh krama.
+
+## 19 Dec 2026 — krama-tui #22 ✅ PRODUCTION (user Mac test OK) + update 4 docs
+
+### User test
+- User: "saya sudah tes, sudah ok. srt = terbangun di mac" → TUI #22 resmi Production.
+- User plan: lengkapi jv.wiktionary.json BERTAHAP sambil jalan TUI (via list top 100
+  kata tanpa pasangan — freq desc, dampak terbesar dulu).
+
+### Docs update (aturan: TUI baru WAJIB update 4 docs)
+- AGENTS.md: tabel TUI #22 → ✅ Production; anti-amnesia bullet TUI #22 diperluas
+  (rekonsiliasi angka 2396/2165/1841/1828, EXCLUDE berbasis data kamus + 2 judgment
+  audio, daftar fitur, Mac JSON divergence, tools pendukung); status "Pipeline Jawa"
+  → krama-tui production, gemini-tts #15 masih UNTESTED.
+- PROJECT_RULES.md: row #22 → ✅ Production.
+- README.md: row #22 → ✅ Production + fitur lengkap.
+- scripts/README.md: row TUI #22 → ✅ Production; tabel tools +5 helper scripts
+  (test-krama-tui.py, count-pairs.py, coverage-impact.py, show-exclude-entries.py,
+  demo-krama-tui-reads-json.py).
+
+### Anti-amnesia kunci utk next session
+- krama-tui MEMBACA SEMUA pasangan json (demo 8/8). Angka beda = kriteria hitung
+  beda, bukan data hilang.
+- JSON Mac (~/Dubbing/jv.wiktionary.json) akan BERBEDA dari repo public/ (baseline
+  44585 entry / 2396 pasangan) karena user menambah kosakata — NORMAL, jangan kira
+  korup; kalau user upload JSON Mac ke repo, baseline naik.
