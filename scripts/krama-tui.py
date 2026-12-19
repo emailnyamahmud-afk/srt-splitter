@@ -444,15 +444,21 @@ def pick_srt(title='Drag SRT Jawa ke terminal (ENTER kosong = pilih dari HDD/inp
 
 
 def show_kamus_stats(json_path):
+    """Semua lapisan angka biar gak membingungkan (raw vs unik vs dipakai)."""
+    data = load_kamus_raw(json_path)
+    words = data['words']
+    both = [w for w in words if w.get('ngoko', '').strip() and w.get('krama', '').strip()]
+    with_indo = [w for w in both if w.get('terjemahan_indo', '').strip()]
+    uniq_norm = {norm_key(w['ngoko']) for w in both}
     ps, pm, dup = load_pairs(json_path)
     n_conflict = sum(1 for v in dup.values() if len(v) > 1)
-    data = load_kamus_raw(json_path)
-    total = len(data['words'])
-    print(f'  Total entry      : {total}')
-    print(f'  Pasangan tunggal : {len(ps)}')
-    print(f'  Phrase multi-kata: {len(pm)}')
-    print(f'  Ngoko multi-entry: {n_conflict} (varian → first-variant/OVERRIDE)')
-    print(f'  OVERRIDE aktif   : {len(OVERRIDE)} kata | EXCLUDE: {len(EXCLUDE)} kata')
+    print(f'  Total entry          : {len(words)}')
+    print(f'  Entry dgn pasangan   : {len(both)} (raw — termasuk varian/duplikat kata sama)')
+    print(f'  Pasangan + indo      : {len(with_indo)} (ngoko+krama+terjemahan_indo terisi)')
+    print(f'  Kata unik (normal)   : {len(uniq_norm)} (setelah dedup varian + diakritik)')
+    print(f'  Dipakai konversi     : {len(ps)} tunggal + {len(pm)} multi = {len(ps) + len(pm)}')
+    print(f'  Ngoko multi-entry    : {n_conflict} kata (varian → first-variant/OVERRIDE)')
+    print(f'  OVERRIDE aktif       : {len(OVERRIDE)} kata | EXCLUDE: {len(EXCLUDE)} kata')
 
 
 def print_no_pair_table(no_pair, n=100, cols=5):

@@ -9083,3 +9083,26 @@ tahu dari kamus krama?" (user jujur gak paham krama).
 
 ### File
 - scripts/show-exclude-entries.py — dump entry kamus asli + alasan utk 13 EXCLUDE.
+
+## 19 Dec 2026 — rekonsiliasi "2164 pasangan" (pertanyaan user) + show_kamus_stats lengkap
+
+### Origin
+User: "di json harusnya pasangan ngoko-krama ada 2164. apakah benar? apakah
+krama-tui deteksi itu?"
+
+### Verifikasi (scripts/count-pairs.py + scan git history)
+- Angka 2164 paling cocok = entry dgn ngoko+krama+terjemahan_indo terisi = **2165**
+  di JSON sekarang (stabil di semua versi git sejak 14 Okt 2026), MINUS 1 pasangan
+  no-op (`adus → adus, siram` — varian pertama sama dgn ngoko, punya indo) = **2164 persis**.
+- Lapisan angka lengkap: 44585 total entry → 2396 dgn pasangan (raw) → 2165 + indo
+  → 1844 unik lowercase → 1841 unik ternormalisasi → 1828 dipakai (1720+108) setelah
+  13 EXCLUDE. Semua varian tetap terbaca (501 kata multi-entry → first-variant/OVERRIDE).
+- TIDAK ada pasangan hilang — beda kriteria hitung, bukan data hilang.
+- Bug fix di count-pairs.py: rekonsiliasi lama salah (double-count collapse) →
+  rantai benar 2396-552=1844, -3=1841, -13=1828.
+
+### Fix krama-tui
+- show_kamus_stats() sekarang tampilkan SEMUA lapisan: total entry / entry dgn
+  pasangan (raw) / pasangan+indo / kata unik / dipakai konversi / multi-entry /
+  OVERRIDE+EXCLUDE — biar user gak bingung angka beda-beda.
+- Test: 29/29 PASSED.
