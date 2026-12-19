@@ -53,6 +53,7 @@ Python TUI untuk workflow dubbing bahasa eksternal → Indonesia / Jawa / Sunda.
 | yt-dlp-tui.py v6.6.1 | 1 | Download MP4 + MP3 + multi-SRT (ID+EN, SABR bypass + reload fix) | HDD/input/ |
 | demucs-tui.py | 2 | Vocal separation (M1 MPS) | HDD/demucs/ |
 | kamus-tui.py v16 | 3 | TUI editor jv.wiktionary.json | SSD |
+| convert-srt-ngoko-krama.py | — | CLI konversi SRT Jawa ngoko→krama pakai pasangan jv.wiktionary.json (SOURCE OF TRUTH, override sens-matched + EXCLUDE salah-makna, timestamps preserve) | — |
 | edge-tts-tui.py v7.6 | 6 | TTS SRT + Narasi (Indonesia, paralel-safe, SSD work + HDD arsip split) | SSD .tts-work/ → HDD/tts/ |
 | mix-tui.py v3.11.7 | 7 | Final mix (force 1080p, audio 48000Hz stereo, +1:1 square mode VLC confirmed, ffmpeg-full path detect) | HDD/mix/ |
 | whisper-tui.py v2.2 | 8 | Generate SRT dari audio (Metal GPU, fix search model path 29 Nov 2026) | HDD/input/ |

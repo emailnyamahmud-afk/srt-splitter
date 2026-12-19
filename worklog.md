@@ -8929,3 +8929,52 @@ Production tetap supertonic #20. OmniVoice niche: cloning voice spesifik (suara 
 ### Files
 - scripts/omnivoice-tts-tui.py (v0.7.1 → v0.7.2)
 - AGENTS.md / PROJECT_RULES.md / scripts/README.md / worklog.md
+
+## 19 Dec 2026 — Konversi SRT Jawa ngoko→krama (S12 5 Tentara Modern di Dinasty Song)
+
+### Task user
+"baca dokumentasi + jv.wiktionary.json → ubah SRT Jawa (ngoko) jadi krama, panduan = pasangan ngoko-krama di JSON."
+
+### Proses (anti-amnesia + rule kamus)
+1. Sync git (recycle → local tertinggal 3 commit, reset --hard origin/main @4740507).
+2. Struktur jv.wiktionary.json: dict {metadata, words[]} — 44.585 entry, field per entry:
+   entry_id/word/aksara/kelas/definisi/terjemahan_indo/**ngoko**/**krama**/keterangan.
+   Pasangan usable (ngoko+krama non-kosong) = 2.396 entry → 1.844 ngoko unik,
+   110 multi-kata, 157 konflik varian. Field krama bisa multi-varian koma
+   ("nedha, nyuwun, mundhut") → ambil varian pertama.
+3. SRT upload: 5.014 cue, 23.677 token, 3.812 unik — ngoko Jawa confirmed
+   (aku 523×, ora 509×, sampeyan 499×, sing 384×).
+
+### Script baru: scripts/convert-srt-ngoko-krama.py v1.0 (CLI, reusable)
+- Pairing HANYA dari JSON (SOURCE OF TRUTH — rule #1), NO krama karangan AI
+  (rule "register = tugas user" dihormati: semua keputusan terdokumentasi di laporan).
+- Resolusi varian konflik: (1) first-variant sebelum koma; (2) true-conflict →
+  OVERRIDE tabel (~45 kata) dipilih dgn match definisi-kamus vs konteks SRT
+  (justifikasi + alternatif tercatat); (3) konteks beda makna → EXCLUDE (13 kata):
+  catur, lawang, jaran, lebu, nyilih, malam, si, enom, kandha, cathetan, ngétok,
+  nyerèt, klambèn — SEMUA berdasar definisi entry (bukan tebakan).
+- Word-boundary regex case-INSENSITIVE (kata kapital awal kalimat keganti),
+  longest-match-first utk phrase multi-kata, preserve kapitalisasi, proteksi tag.
+- Normalisasi ê/è/é → e (ejaan plain utk TTS; input SRT sudah plain e).
+- Timestamps + nomor cue PRESERVE EXACT (hanya baris teks berubah).
+- Output: SRT krama + laporan .md (mapping freq + justifikasi OVERRIDE + EXCLUDE +
+  daftar kata tanpa pasangan top-40 + phrase multi-kata kepakai).
+
+### Hasil (S12 5 Tentara Modern di Dinasty Song new.en.jw.srt)
+- 9.145/23.677 token terganti (38.6%), 384 kata unik, 3.947 baris teks berubah.
+- Timestamps identik ✓ (5.014 cue). Contoh: "Kaisar ... ngandika bilih
+  piyambakipun badhe pindhah dhateng negara mangsa".
+- Contoh mapping: aku→kula, ora→boten, iki→punika, dheweke→piyambakipun,
+  yen→bilih, wis→sampun, mangan→nedha, wong→tiyang, papat→kawan, bengi→dalu.
+- QA catches (kamus Wiktionary noise, diperbaiki): lawang→konten (makna arkaik
+  lubang), jaran→kapal, malam→lilin, si→pun (merusak nama), enom→enem (homofon
+  angka), lebu→lebet, nyilih→nyambut, ngetok→ngatingal, klambèn→nganggerasukan,
+  mikir→manah → OVERRIDE menggalih.
+- Kata frek tinggi TANPA pasangan di kamus (dibiarkan + dilaporkan): sing 384×,
+  sampeyan 499×, kita 176×, kang/kok/para/saben/dheweke? (dheweke ADA) dll —
+  user bisa tambah ke kamus lalu re-run.
+
+### Deliverables (download/)
+- S12 5 Tentara Modern di Dinasty Song new.en.jw.krama.srt
+- S12 5 Tentara Modern di Dinasty Song new.en.jw.krama-laporan.md
+- scripts/convert-srt-ngoko-krama.py (repo, reusable utk SRT Jawa lain)
